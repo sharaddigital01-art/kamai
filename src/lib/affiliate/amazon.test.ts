@@ -1,7 +1,10 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import {
   isAmazonUrl,
+  extractAmazonAsin,
   cleanAmazonUrl,
+  resolveAmazonUrlAsync,
+  sanitizeLegacyAmazonShortUrl,
   generateClickRefId,
   formatAmazonAffiliateUrl,
   createAmazonAffiliateLink,
@@ -90,6 +93,56 @@ describe("Native Amazon Associates Engine", () => {
       expect(savedLink).toBeDefined();
       expect(savedLink?.userId).toBe(userId);
       expect(savedLink?.provider).toBe("amazon_direct");
+    });
+
+    it("never prepends amzn.to to ASIN B0FM3MJCF3 and forces canonical amazon.in URL", async () => {
+      const userId = "non-uuid-user-test";
+      const fromBrokenAmznTo = await createAmazonAffiliateLink("https://amzn.to/B0FM3MJCF3", userId, {
+        fetchImpl: (async () => new Response(null, { status: 302, headers: { location: "https://www.amazon.com/" } })) as unknown as typeof fetch,
+      });
+      expect(fromBrokenAmznTo.destinationUrl).toMatch(/^https:\/\/www\.amazon\.in\/dp\/B0FM3MJCF3\?tag=kamaikaro-21&ascsubtag=/);
+      expect(fromBrokenAmznTo.destinationUrl).not.toContain("amzn.to");
+      expect(fromBrokenAmznTo.destinationUrl).not.toContain("amazon.com");
+
+      const fromBareAsin = await createAmazonAffiliateLink("B0FM3MJCF3", userId, { customTag: "custom-21" });
+      expect(fromBareAsin.destinationUrl).toBe("https://www.amazon.in/dp/B0FM3MJCF3?tag=custom-21");
+    });
+  });
+
+  describe("Indian Storefront Canonicalization & amzn.to Expansion", () => {
+    it("extracts ASIN from dp, gp/product, query, amzn.to/<ASIN>, and bare ASIN", () => {
+      expect(extractAmazonAsin("B0FM3MJCF3")).toBe("B0FM3MJCF3");
+      expect(extractAmazonAsin("https://amzn.to/B0FM3MJCF3")).toBe("B0FM3MJCF3");
+      expect(extractAmazonAsin("https://www.amazon.com/dp/B0FM3MJCF3?tag=old-20")).toBe("B0FM3MJCF3");
+      expect(extractAmazonAsin("https://www.amazon.in/gp/aw/d/B0FM3MJCF3")).toBe("B0FM3MJCF3");
+    });
+
+    it("normalizes amazon.com and amzn.to/<ASIN> to https://www.amazon.in/dp/<ASIN>", () => {
+      expect(cleanAmazonUrl("https://www.amazon.com/dp/B0FM3MJCF3?tag=us-20")).toBe("https://www.amazon.in/dp/B0FM3MJCF3");
+      expect(cleanAmazonUrl("https://amzn.to/B0FM3MJCF3")).toBe("https://www.amazon.in/dp/B0FM3MJCF3");
+      expect(cleanAmazonUrl("B0FM3MJCF3")).toBe("https://www.amazon.in/dp/B0FM3MJCF3");
+    });
+
+    it("expands a real amzn.to short link to final amazon.in/dp/<ASIN> and strips old tags", async () => {
+      const fakeFetch = (async (url: string) => {
+        if (url === "https://amzn.to/3xyz123") {
+          return new Response(null, {
+            status: 301,
+            headers: { location: "https://www.amazon.com/Some-Product/dp/B0FM3MJCF3?tag=old-21&ref=sr" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const resolved = await resolveAmazonUrlAsync("https://amzn.to/3xyz123", { fetchImpl: fakeFetch });
+      expect(resolved).toBe("https://www.amazon.in/dp/B0FM3MJCF3");
+    });
+
+    it("repairs legacy stored amzn.to/<ASIN> links on redirect while keeping real short codes intact", () => {
+      expect(sanitizeLegacyAmazonShortUrl("https://amzn.to/B0FM3MJCF3?tag=kamaikaro02-21&ascsubtag=u_tg")).toBe(
+        "https://www.amazon.in/dp/B0FM3MJCF3?tag=kamaikaro02-21&ascsubtag=u_tg"
+      );
+      expect(sanitizeLegacyAmazonShortUrl("https://amzn.to/3xyz123")).toBe("https://amzn.to/3xyz123");
     });
   });
 });

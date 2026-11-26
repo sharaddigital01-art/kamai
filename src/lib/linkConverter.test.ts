@@ -148,4 +148,32 @@ describe("convertLink + detectStore", () => {
     expect(detectStore("https://www.ajio.com/p/1")?.slug).toBe("ajio");
     expect(detectStore("https://example.com")).toBeNull();
   });
+  it("canonicalizes Amazon.com, amzn.to/<ASIN>, real amzn.to redirects, and bare ASINs to amazon.in/dp/<ASIN>", async () => {
+    const rDotCom = await convertLink("https://www.amazon.com/dp/B0FM3MJCF3?tag=foreign-21", "usr1code1", config);
+    expect(rDotCom).toMatchObject({
+      ok: true,
+      store: "amazon",
+      canonicalUrl: "https://www.amazon.in/dp/B0FM3MJCF3",
+    });
+    if (rDotCom.ok) {
+      expect(rDotCom.destinationUrl).toMatch(/^https:\/\/www\.amazon\.in\/dp\/B0FM3MJCF3\?tag=.*&ascsubtag=usr1code1$/);
+    }
+
+    const rBareAsin = await convertLink("B0FM3MJCF3", "usr1code1", { amazon: { affiliateId: "custom-21" } });
+    expect(rBareAsin).toMatchObject({
+      ok: true,
+      store: "amazon",
+      canonicalUrl: "https://www.amazon.in/dp/B0FM3MJCF3",
+      destinationUrl: "https://www.amazon.in/dp/B0FM3MJCF3?tag=custom-21",
+    });
+
+    const rBrokenShort = await convertLink("https://amzn.to/B0FM3MJCF3", "usr1code1", config, {
+      fetchImpl: (async () => new Response(null, { status: 302, headers: { location: "https://www.amazon.com/" } })) as unknown as typeof fetch,
+    });
+    expect(rBrokenShort).toMatchObject({
+      ok: true,
+      store: "amazon",
+      canonicalUrl: "https://www.amazon.in/dp/B0FM3MJCF3",
+    });
+  });
 });

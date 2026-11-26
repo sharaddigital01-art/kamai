@@ -16,6 +16,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import { RESERVED_SLUGS } from "@/lib/reservedSlugs";
+import { sanitizeLegacyAmazonShortUrl } from "@/lib/affiliate/amazon";
 
 const BOT_RE =
   /bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|telegram|curl|wget|python-requests|headless/i;
@@ -39,7 +40,7 @@ function normalizeDestination(raw: string): string {
   if (!/^https?:\/\//i.test(clean)) {
     clean = `https://${clean}`;
   }
-  return clean;
+  return sanitizeLegacyAmazonShortUrl(clean);
 }
 
 export async function GET(

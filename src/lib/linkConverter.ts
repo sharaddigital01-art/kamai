@@ -93,11 +93,12 @@ export const STORE_RULES: Readonly<Record<StoreSlug, StoreRule>> = {
   amazon: {
     slug: "amazon",
     name: "Amazon",
-    domains: ["amazon.in", "amazon.com"],
-    shortDomains: ["amzn.to", "amzn.in"],
+    domains: ["amazon.in", "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.es", "amazon.it", "amazon.ca", "amazon.com.au", "amazon.co.jp", "amazon.ae"],
+    shortDomains: ["amzn.to", "amzn.in", "amazn.lt", "a.co", "amzn.cl", "amzn.eu"],
     canonicalHost: "www.amazon.in",
-    strategy: "network",
-    stripParams: ["tag", "ascsubtag", "linkCode", "ref", "ref_"],
+    strategy: "params",
+    paramNames: { affiliateId: "tag", subId: "ascsubtag" },
+    stripParams: ["tag", "ascsubtag", "linkCode", "linkId", "ref", "ref_", "keywords", "qid", "sr", "crid", "sprefix", "th", "psc", "smid", "creative", "creativeASIN", "camp", /^pf_rd_/i],
   },
   shopsy: {
     slug: "shopsy",
@@ -170,10 +171,34 @@ const KNOWN_DOMAINS = Object.values(STORE_RULES)
   .join("|");
 const BARE_RE = new RegExp(`\\b(?:[a-z0-9-]+\\.)*(?:${KNOWN_DOMAINS})\\/[^\\s<>"'\`]*`, "i");
 
+const BARE_ASIN_RE = /^B0[A-Z0-9]{8}$/i;
+
+/** Extract a 10-character Amazon ASIN from URL paths, query parameters, or bare ASIN strings. */
+export function extractAmazonAsin(input: string): string | null {
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (BARE_ASIN_RE.test(trimmed)) return trimmed.toUpperCase();
+  const pathMatch = trimmed.match(
+    /\/(?:dp|product|gp\/product|gp\/aw\/d|gp\/offer-listing|exec\/obidos\/ASIN|aw\/d|d|deal|ASIN)\/([A-Z0-9]{10})(?:[/?#&]|$)/i,
+  );
+  if (pathMatch?.[1]) return pathMatch[1].toUpperCase();
+  const paramMatch = trimmed.match(/[?&](?:pd_rd_i|asin|creativeasin)=([A-Z0-9]{10})(?:[&#]|$)/i);
+  if (paramMatch?.[1]) return paramMatch[1].toUpperCase();
+  const directSegmentMatch = trimmed.match(/\/(B0[A-Z0-9]{8})(?:[/?#&]|$)/i);
+  if (directSegmentMatch?.[1]) return directSegmentMatch[1].toUpperCase();
+  return null;
+}
+
 /** Pull the first URL out of whatever the user pasted ("Great deal!! https://… 🔥"). */
 export function extractUrl(text: string): string | null {
   const m = text.match(URL_RE) ?? text.match(BARE_RE);
-  if (!m) return null;
+  if (!m) {
+    const trimmed = (text ?? "").trim();
+    if (BARE_ASIN_RE.test(trimmed)) {
+      return `https://www.amazon.in/dp/${trimmed.toUpperCase()}`;
+    }
+    return null;
+  }
   let u = m[0].replace(/[)\]}>.,;:!?'"]+$/, "");
   if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
   return u;
@@ -220,6 +245,7 @@ export interface ParsedProductUrl {
 const err = (code: LinkErrorCode, message: string): LinkError => ({ ok: false, code, message });
 
 function canonicalHostFor(host: string, rule: StoreRule): string {
+  if (rule.slug === "amazon") return rule.canonicalHost;
   const apex = rule.canonicalHost.replace(/^www\./, "");
   return host === apex || host === `www.${apex}` || host === `m.${apex}` ? rule.canonicalHost : host;
 }
@@ -256,6 +282,19 @@ export function parseProductUrl(input: string): ParsedProductUrl | LinkError {
   if (match.short) return err("SHORT_LINK_UNRESOLVED", "Short link needs to be expanded first.");
 
   const { rule } = match;
+  if (rule.slug === "amazon") {
+    const asin = extractAmazonAsin(extracted);
+    if (asin) {
+      return {
+        ok: true,
+        store: rule.slug,
+        storeName: rule.name,
+        originalUrl: extracted,
+        canonicalUrl: `https://${rule.canonicalHost}/dp/${asin}`,
+      };
+    }
+  }
+
   const kept = [...url.searchParams.entries()]
     .filter(([k]) => !shouldStripParam(k, rule))
     .sort(([a, av], [b, bv]) => (a === b ? (av < bv ? -1 : av > bv ? 1 : 0) : a < b ? -1 : 1));
@@ -288,15 +327,24 @@ export async function parseProductUrlAsync(input: string, opts: ExpandOptions = 
   if (first.ok || first.code !== "SHORT_LINK_UNRESOLVED") return first;
 
   const doFetch = opts.fetchImpl ?? fetch;
-  const maxHops = opts.maxHops ?? 3;
+  const maxHops = opts.maxHops ?? 5;
   const original = extractUrl(input)!;
+  const origMatch = matchStore(new URL(original).hostname.toLowerCase());
+  const isAmazonShort = origMatch?.rule.slug === "amazon";
+  const fallbackAsin = isAmazonShort ? extractAmazonAsin(original) : null;
   let current = original;
+
+  const recoverAmazonAsin = (): ParsedProductUrl | null => {
+    if (!fallbackAsin) return null;
+    const recovered = parseProductUrl(`https://www.amazon.in/dp/${fallbackAsin}`);
+    return recovered.ok ? { ...recovered, originalUrl: original } : null;
+  };
 
   for (let hop = 0; hop < maxHops; hop++) {
     const u = new URL(current);
     const m = matchStore(u.hostname.toLowerCase());
     // Hard stop: never request anything that isn't a known redirector, over https only.
-    if (!m?.short || u.protocol !== "https:") return err("SHORT_LINK_UNRESOLVED", "We couldn't expand that short link.");
+    if (!m?.short || u.protocol !== "https:") return recoverAmazonAsin() ?? err("SHORT_LINK_UNRESOLVED", "We couldn't expand that short link.");
 
     let res: Response;
     try {
@@ -307,19 +355,40 @@ export async function parseProductUrlAsync(input: string, opts: ExpandOptions = 
         headers: { "user-agent": "Mozilla/5.0 (compatible; KamaiLinkBot/1.0)" },
       });
     } catch {
-      return err("SHORT_LINK_UNRESOLVED", "We couldn't expand that short link.");
+      return recoverAmazonAsin() ?? err("SHORT_LINK_UNRESOLVED", "We couldn't expand that short link.");
+    }
+
+    const location = res.headers.get("location");
+    if (!location) {
+      if (isAmazonShort && res.status >= 200 && res.status < 300) {
+        const html = await res.text().catch(() => "");
+        const canonMatch =
+          html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["'](https?:\/\/[^"']+)["']/i) ||
+          html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["'](https?:\/\/[^"']+)["']/i);
+        const canonAsin = canonMatch?.[1] ? extractAmazonAsin(canonMatch[1]) : null;
+        if (canonAsin) {
+          const parsedCanon = parseProductUrl(`https://www.amazon.in/dp/${canonAsin}`);
+          if (parsedCanon.ok) return { ...parsedCanon, originalUrl: original };
+        }
+      } else {
+        await res.body?.cancel().catch(() => undefined);
+      }
+      return recoverAmazonAsin() ?? err("SHORT_LINK_UNRESOLVED", "We couldn't expand that short link.");
     }
     await res.body?.cancel().catch(() => undefined);
 
-    const location = res.headers.get("location");
-    if (!location) return err("SHORT_LINK_UNRESOLVED", "We couldn't expand that short link.");
-
     current = new URL(location, u).toString();
     const parsed = parseProductUrl(current);
-    if (parsed.ok) return { ...parsed, originalUrl: original };
+    if (parsed.ok) {
+      // Guard against amzn.to/<ASIN> redirecting to bare root https://www.amazon.com/ without an ASIN
+      if (parsed.store === "amazon" && fallbackAsin && !extractAmazonAsin(parsed.canonicalUrl)) {
+        return recoverAmazonAsin() ?? { ...parsed, originalUrl: original };
+      }
+      return { ...parsed, originalUrl: original };
+    }
     if (parsed.code !== "SHORT_LINK_UNRESOLVED") return parsed; // e.g. redirected off the allow-list → reject
   }
-  return err("SHORT_LINK_UNRESOLVED", "That short link redirected too many times.");
+  return recoverAmazonAsin() ?? err("SHORT_LINK_UNRESOLVED", "That short link redirected too many times.");
 }
 
 // ---------------------------------------------------------------------------
@@ -356,6 +425,20 @@ export function buildAffiliateUrl(parsed: ParsedProductUrl, subId: string, confi
   const cleanSub = sanitizeSubId(subId);
   if (!cleanSub) return err("INVALID_SUBID", "Missing tracking id.");
   const creds = config[parsed.store];
+
+  if (parsed.store === "amazon") {
+    const asin = extractAmazonAsin(parsed.canonicalUrl);
+    const baseCanonical = asin ? `https://www.amazon.in/dp/${asin}` : parsed.canonicalUrl;
+    const u = new URL(baseCanonical);
+    if (creds?.affiliateId) {
+      u.searchParams.set("tag", creds.affiliateId);
+    } else {
+      const masterTag = (typeof process !== "undefined" && process.env?.AMAZON_ASSOCIATE_TAG) || "kamaikaro02-21";
+      u.searchParams.set("tag", masterTag);
+      u.searchParams.set("ascsubtag", cleanSub);
+    }
+    return { ok: true, store: parsed.store, canonicalUrl: baseCanonical, destinationUrl: u.toString(), subId: cleanSub };
+  }
 
   if (rule.strategy === "params") {
     if (!creds?.affiliateId || !rule.paramNames) {

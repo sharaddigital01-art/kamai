@@ -3,6 +3,7 @@ import { NextResponse, after, type NextRequest } from "next/server";
 import { getCachedLink, setCachedLink, type CachedLink } from "@/lib/linkCache";
 import { prisma } from "@/lib/prisma";
 import { isDatabaseConfigured, getMockLinkByCode, incrementMockLinkClick } from "@/lib/mockData";
+import { sanitizeLegacyAmazonShortUrl } from "@/lib/affiliate/amazon";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -104,7 +105,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ code
   // Defence in depth: the destination was built from an allow-listed host, but re-check the scheme.
   let dest: URL;
   try {
-    dest = new URL(link.destinationUrl);
+    dest = new URL(sanitizeLegacyAmazonShortUrl(link.destinationUrl));
     if (dest.protocol !== "https:") throw new Error("non-https");
   } catch {
     return NextResponse.redirect(home, 302);

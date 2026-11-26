@@ -1,11 +1,35 @@
 import { NextRequest } from "next/server";
+import { sanitizeLegacyAmazonShortUrl } from "@/lib/affiliate/amazon";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function isValidHttpUrl(urlString: string): boolean {
+  if (!urlString || typeof urlString !== "string") return false;
+  try {
+    const parsed = new URL(urlString);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const target = searchParams.get("url") || "";
+
+  if (target && !isValidHttpUrl(target)) {
+    return new Response("Invalid redirect URL scheme. Only http and https URLs are supported.", {
+      status: 400,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+      },
+    });
+  }
+
+  const safeTarget = isValidHttpUrl(target) ? sanitizeLegacyAmazonShortUrl(target) : "";
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -67,16 +91,26 @@ export async function GET(request: NextRequest) {
 
   <script>
     (function() {
-      const serverTarget = ${JSON.stringify(target)};
-      const params = new URLSearchParams(window.location.search);
-      const clientTarget = params.get('url');
-      const target = serverTarget || clientTarget || "";
+      function isValidUrl(s) {
+        try {
+          var u = new URL(s);
+          return u.protocol === 'http:' || u.protocol === 'https:';
+        } catch(e) {
+          return false;
+        }
+      }
+
+      var serverTarget = ${JSON.stringify(safeTarget)};
+      var params = new URLSearchParams(window.location.search);
+      var clientTarget = params.get('url');
+      var candidate = serverTarget || clientTarget || "";
+      var target = isValidUrl(candidate) ? candidate : "";
 
       if (target) {
-        const linkEl = document.getElementById('targetLink');
+        var linkEl = document.getElementById('targetLink');
         if (linkEl) linkEl.href = target;
         setTimeout(function() {
-          const fallbackEl = document.getElementById('fallback');
+          var fallbackEl = document.getElementById('fallback');
           if (fallbackEl) fallbackEl.style.display = 'block';
         }, 1500);
 
@@ -95,7 +129,7 @@ export async function GET(request: NextRequest) {
           window.location.replace(target);
         }
       } else {
-        document.querySelector('.text').textContent = 'No destination URL provided.';
+        document.querySelector('.text').textContent = 'Invalid or missing destination URL.';
         document.querySelector('.spinner').style.display = 'none';
       }
     })();
@@ -108,6 +142,8 @@ export async function GET(request: NextRequest) {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
       Pragma: "no-cache",
     },
   });

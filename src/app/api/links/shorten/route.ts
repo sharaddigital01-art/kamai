@@ -8,8 +8,10 @@ import {
   isDatabaseConfigured,
   saveMockShortLink,
   getMockShortLinkBySlug,
+  getMockTelegramConfigByUserId,
 } from "@/lib/mockData";
 import { RESERVED_SLUGS } from "@/lib/reservedSlugs";
+import { isAmazonUrl, resolveAmazonUrlAsync } from "@/lib/affiliate/amazon";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +25,11 @@ const ShortenSchema = z.object({
 });
 
 function normalizeTargetUrl(input: string): string {
-  let url = input.trim();
+  const trimmed = input.trim();
+  if (/^B0[A-Z0-9]{8}$/i.test(trimmed)) {
+    return `https://www.amazon.in/dp/${trimmed.toUpperCase()}`;
+  }
+  let url = trimmed;
   if (!/^https?:\/\//i.test(url)) {
     url = `https://${url}`;
   }
@@ -43,7 +49,7 @@ export async function POST(req: Request) {
     }
 
     const { originalUrl: rawUrl, userId: directUserId, subId: directSubId, slug: customSlug } = parseResult.data;
-    const originalUrl = normalizeTargetUrl(rawUrl);
+    let originalUrl = normalizeTargetUrl(rawUrl);
 
     // Validate URL syntax
     try {
@@ -63,9 +69,24 @@ export async function POST(req: Request) {
       );
     }
 
-    // Resolve userId: directUserId or authenticated session user
+    // Resolve userId strictly: enforce ownership to prevent link hijacking (H7)
     const sessionUser = await getApiUser().catch(() => null);
-    const candidateUserId = directUserId || sessionUser?.id || null;
+    let candidateUserId: string | null = null;
+    const workerSecret = req.headers.get("x-worker-secret")?.trim();
+    const expectedSecret = process.env.TELEGRAM_WORKER_SECRET?.trim() || process.env.WORKER_SECRET?.trim();
+    const isWorkerRequest = Boolean(workerSecret && expectedSecret && workerSecret === expectedSecret);
+
+    if (sessionUser) {
+      // Authenticated users can only create links for themselves (unless ADMIN)
+      if (sessionUser.role === "ADMIN" && directUserId) {
+        candidateUserId = directUserId;
+      } else {
+        candidateUserId = sessionUser.id;
+      }
+    } else if (directUserId && isWorkerRequest) {
+      // Unauthenticated callers may only specify a directUserId if authenticated as an internal worker
+      candidateUserId = directUserId;
+    }
 
     // Check if candidateUserId is a valid UUID and exists in DB
     let validUserId: string | null = null;
@@ -131,6 +152,49 @@ export async function POST(req: Request) {
     if (!userSubId && validUserId) {
       const mockU = (globalThis as any).mockUsers?.get(validUserId);
       if (mockU) userSubId = mockU.subIdPrefix || mockU.referralCode;
+    }
+
+    // Enforce canonical Indian Amazon storefront + clean tag injection for any Amazon link / amzn.to / ASIN
+    if (isAmazonUrl(originalUrl)) {
+      const canonicalAmazon = await resolveAmazonUrlAsync(originalUrl);
+      let customAmazonTag: string | null = null;
+
+      if (validUserId && isDatabaseConfigured()) {
+        try {
+          const cfg = await prisma.telegramChannelConfig.findUnique({
+            where: { userId: validUserId },
+            select: { amazonTag: true },
+          });
+          if (cfg?.amazonTag?.trim()) customAmazonTag = cfg.amazonTag.trim();
+        } catch {}
+      }
+      if (!customAmazonTag && validUserId) {
+        try {
+          const mockCfg = getMockTelegramConfigByUserId(validUserId);
+          if (mockCfg?.amazonTag?.trim()) customAmazonTag = mockCfg.amazonTag.trim();
+        } catch {}
+      }
+
+      const masterTag = process.env.AMAZON_ASSOCIATE_TAG?.trim() || "kamaikaro02-21";
+      // If internal worker already normalized to amazon.in with a custom tag, preserve it when DB lookup didn't override
+      if (!customAmazonTag && isWorkerRequest) {
+        try {
+          const origParsed = new URL(originalUrl);
+          const incomingTag = origParsed.searchParams.get("tag")?.trim();
+          if (origParsed.hostname.endsWith("amazon.in") && incomingTag && incomingTag !== masterTag) {
+            customAmazonTag = incomingTag;
+          }
+        } catch {}
+      }
+
+      const sep = canonicalAmazon.includes("?") ? "&" : "?";
+      if (customAmazonTag) {
+        originalUrl = `${canonicalAmazon}${sep}tag=${encodeURIComponent(customAmazonTag)}`;
+      } else if (userSubId) {
+        originalUrl = `${canonicalAmazon}${sep}tag=${encodeURIComponent(masterTag)}&ascsubtag=${encodeURIComponent(userSubId)}`;
+      } else {
+        originalUrl = `${canonicalAmazon}${sep}tag=${encodeURIComponent(masterTag)}`;
+      }
     }
 
     let savedRecord: any = null;

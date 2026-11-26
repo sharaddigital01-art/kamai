@@ -3,6 +3,7 @@ import { NextResponse, after, type NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveUserBySubId } from "@/lib/cuelinksSync";
 import { isDatabaseConfigured, recordMockClick } from "@/lib/mockData";
+import { sanitizeLegacyAmazonShortUrl } from "@/lib/affiliate/amazon";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,6 +69,7 @@ async function handleRedirect(req: NextRequest) {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return NextResponse.redirect(home, 302);
     }
+    targetUrl = sanitizeLegacyAmazonShortUrl(targetUrl);
   } catch {
     return NextResponse.redirect(home, 302);
   }

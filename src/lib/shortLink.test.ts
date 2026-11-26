@@ -144,6 +144,66 @@ describe("Custom URL Shortener & Dynamic Slug Redirects", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("http://localhost:3000/");
   });
+
+  it("POST /api/links/shorten normalizes amzn.to/<ASIN>, bare ASIN, and amazon.com to amazon.in/dp/<ASIN>", async () => {
+    const reqBroken = new NextRequest("http://localhost:3000/api/links/shorten", {
+      method: "POST",
+      body: JSON.stringify({
+        originalUrl: "https://amzn.to/B0FM3MJCF3",
+        subId: "u123_tg",
+      }),
+      headers: { "content-type": "application/json" },
+    });
+    const resBroken = await shortenPost(reqBroken);
+    expect(resBroken.status).toBe(201);
+    const dataBroken = await resBroken.json();
+    expect(dataBroken.targetUrl).toMatch(/^https:\/\/www\.amazon\.in\/dp\/B0FM3MJCF3\?tag=.*&ascsubtag=u123_tg$/);
+    expect(dataBroken.targetUrl).not.toContain("amzn.to");
+
+    const reqBare = new NextRequest("http://localhost:3000/api/links/shorten", {
+      method: "POST",
+      body: JSON.stringify({
+        originalUrl: "B0FM3MJCF3",
+      }),
+      headers: { "content-type": "application/json" },
+    });
+    const resBare = await shortenPost(reqBare);
+    expect(resBare.status).toBe(201);
+    const dataBare = await resBare.json();
+    expect(dataBare.targetUrl).toMatch(/^https:\/\/www\.amazon\.in\/dp\/B0FM3MJCF3\?tag=/);
+
+    const reqDotCom = new NextRequest("http://localhost:3000/api/links/shorten", {
+      method: "POST",
+      body: JSON.stringify({
+        originalUrl: "https://www.amazon.com/dp/B0FM3MJCF3?tag=foreign-21",
+        subId: "u999_tg",
+      }),
+      headers: { "content-type": "application/json" },
+    });
+    const resDotCom = await shortenPost(reqDotCom);
+    expect(resDotCom.status).toBe(201);
+    const dataDotCom = await resDotCom.json();
+    expect(dataDotCom.targetUrl).toMatch(/^https:\/\/www\.amazon\.in\/dp\/B0FM3MJCF3\?tag=.*&ascsubtag=u999_tg$/);
+    expect(dataDotCom.targetUrl).not.toContain("amazon.com");
+    expect(dataDotCom.targetUrl).not.toContain("foreign-21");
+  });
+
+  it("GET /[slug] repairs legacy amzn.to/<ASIN> redirect targets on the fly", async () => {
+    const legacySlug = "legamz";
+    saveMockShortLink({
+      slug: legacySlug,
+      originalUrl: "https://amzn.to/B0FM3MJCF3?tag=kamaikaro02-21&ascsubtag=leg_tg",
+      targetUrl: "https://amzn.to/B0FM3MJCF3?tag=kamaikaro02-21&ascsubtag=leg_tg",
+    });
+
+    const req = new NextRequest(`http://localhost:3000/${legacySlug}`);
+    const res = await slugRedirectGet(req, {
+      params: Promise.resolve({ slug: legacySlug }),
+    });
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("https://www.amazon.in/dp/B0FM3MJCF3?tag=kamaikaro02-21&ascsubtag=leg_tg");
+  });
 });
 
 describe("Default Source Channels Initialization", () => {
