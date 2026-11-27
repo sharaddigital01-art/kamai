@@ -325,6 +325,42 @@ async function handlePostback(rawParams: Record<string, any>) {
   };
 }
 
+function isCuelinksPostbackAuthorized(req: Request, payload?: Record<string, any>): boolean {
+  const expectedSecret = process.env.CUELINKS_POSTBACK_SECRET?.trim();
+  if (!expectedSecret) {
+    if (process.env.NODE_ENV === "production") {
+      console.error("[Cuelinks Postback] CUELINKS_POSTBACK_SECRET is not configured on production.");
+      return false;
+    }
+    return true; // Allow in non-production for local simulation/tests
+  }
+
+  // 1. Query parameter token (compatible with Cuelinks Postback URL parameter: ?secret=...)
+  try {
+    const url = new URL(req.url);
+    const qToken = url.searchParams.get("secret") || url.searchParams.get("token") || url.searchParams.get("key");
+    if (qToken && qToken.trim() === expectedSecret) return true;
+  } catch {}
+
+  // 2. Body payload parameter
+  if (payload) {
+    const bToken = payload.secret || payload.token || payload.key;
+    if (typeof bToken === "string" && bToken.trim() === expectedSecret) return true;
+  }
+
+  // 3. Custom headers
+  const hToken = req.headers.get("x-cuelinks-secret") || req.headers.get("x-postback-secret");
+  if (hToken && hToken.trim() === expectedSecret) return true;
+
+  const authHeader = req.headers.get("authorization");
+  if (authHeader) {
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (token === expectedSecret) return true;
+  }
+
+  return false;
+}
+
 export async function POST(req: Request) {
   try {
     let body: Record<string, any> = {};
@@ -349,6 +385,13 @@ export async function POST(req: Request) {
       }
     }
 
+    if (!isCuelinksPostbackAuthorized(req, body)) {
+      return NextResponse.json(
+        { error: "Unauthorized: Invalid or missing Cuelinks postback secret token." },
+        { status: 401 }
+      );
+    }
+
     const result = await handlePostback(body);
     return NextResponse.json(result, { status: 200 });
   } catch (err: any) {
@@ -367,6 +410,13 @@ export async function GET(req: Request) {
     searchParams.forEach((value, key) => {
       params[key] = value;
     });
+
+    if (!isCuelinksPostbackAuthorized(req, params)) {
+      return NextResponse.json(
+        { error: "Unauthorized: Invalid or missing Cuelinks postback secret token." },
+        { status: 401 }
+      );
+    }
 
     const result = await handlePostback(params);
     return NextResponse.json(result, { status: 200 });

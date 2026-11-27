@@ -8,7 +8,7 @@ import {
   getUserBalances,
   recordWithdrawalRequest,
 } from "@/lib/mockData";
-import { verifyWithdrawalOtp } from "@/lib/otp";
+import { verifyWithdrawalOtpAsync } from "@/lib/otp";
 import { formatINR } from "@/lib/money";
 
 export const runtime = "nodejs";
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
     }
 
     // 1. Verify withdrawal OTP
-    const verification = verifyWithdrawalOtp({ userId: user.id, otp: cleanOtp, cookieToken });
+    const verification = await verifyWithdrawalOtpAsync({ userId: user.id, otp: cleanOtp, cookieToken });
     if (!verification.ok || !verification.data) {
       return NextResponse.json(
         { error: verification.error || "Invalid or expired withdrawal OTP." },
@@ -59,14 +59,24 @@ export async function POST(req: Request) {
 
     const pending = verification.data;
     const amountPaise = pending.amountPaise || 0;
+    const payoutMethod = pending.method === "BANK" ? "BANK" : "UPI";
     const upiId = (pending.upiId || "").trim();
-    if (!amountPaise || amountPaise <= 0 || !upiId) {
+    const accountLast4 = (pending.accountLast4 || "").trim();
+    const ifsc = (pending.ifsc || "").trim();
+    const bankName = (pending.bankName || "").trim();
+    const accountNumberEnc = pending.accountNumberEnc || undefined;
+
+    if (!amountPaise || amountPaise <= 0 || (payoutMethod === "UPI" && !upiId) || (payoutMethod === "BANK" && (!accountLast4 || !ifsc))) {
       return NextResponse.json(
         { error: "Invalid withdrawal parameters in verification token." },
         { status: 400 }
       );
     }
     const accountHolder = (pending.accountHolder || user.name || "Kamai Karo Partner").trim();
+    const destinationLabel =
+      payoutMethod === "BANK"
+        ? `${bankName || "Bank"} ••••${accountLast4} (${ifsc})`
+        : upiId;
 
     // 2. Double-check available balance
     let availablePaise = 0;
@@ -123,11 +133,22 @@ export async function POST(req: Request) {
               userId: user.id,
               amountPaise: amountPaise,
               status: "REQUESTED",
-              method: "UPI",
-              payoutSnapshot: {
-                upiId: upiId,
-                accountHolder: accountHolder,
-              },
+              method: payoutMethod,
+              payoutSnapshot:
+                payoutMethod === "BANK"
+                  ? {
+                      method: "BANK",
+                      accountHolder,
+                      bankName: bankName || "Bank",
+                      accountLast4,
+                      ifsc,
+                      ...(accountNumberEnc ? { accountNumberEnc } : {}),
+                    }
+                  : {
+                      method: "UPI",
+                      upiId,
+                      accountHolder,
+                    },
             },
           });
 
@@ -168,7 +189,7 @@ export async function POST(req: Request) {
     if (!withdrawalRecord) {
       withdrawalRecord = recordWithdrawalRequest(
         amountPaise,
-        upiId,
+        destinationLabel,
         accountHolder,
         user.id
       );
@@ -184,7 +205,9 @@ export async function POST(req: Request) {
       withdrawal: {
         id: withdrawalRecord.id,
         amountPaise: pending.amountPaise,
-        upiId: pending.upiId,
+        method: payoutMethod,
+        upiId: pending.upiId || destinationLabel,
+        destinationLabel,
         status: withdrawalRecord.status || "REQUESTED",
         requestedAt: withdrawalRecord.requestedAt || new Date().toISOString(),
       },

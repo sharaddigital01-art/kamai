@@ -10,12 +10,19 @@ export interface SessionPayload {
 }
 
 export function getAuthSecret(): string {
-  return (
+  const secret =
     process.env.AUTH_SECRET ||
     process.env.ADMIN_SECRET ||
-    process.env.CLICK_HASH_SECRET ||
-    "kamai-karo-secret-auth-key-2026"
-  );
+    process.env.CLICK_HASH_SECRET;
+
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("CRITICAL SECURITY ERROR: AUTH_SECRET must be set in production.");
+    }
+    return "kamai-karo-secret-auth-key-dev-only";
+  }
+
+  return secret;
 }
 
 function toBase64Url(str: string): string {
@@ -136,23 +143,6 @@ export async function verifyAuthPayload(
     return null;
   }
 
-  // 2. Legacy unsigned cookie support (graceful backward compatibility for existing sessions)
-  try {
-    const decoded = decodeURIComponent(cookieVal);
-    const parsed = JSON.parse(decoded);
-    if (parsed?.id) {
-      // Never trust role from an unsigned cookie: force role to USER
-      return {
-        payload: {
-          ...parsed,
-          role: "USER",
-        },
-        isSigned: false,
-      };
-    }
-  } catch {
-    // Malformed JSON
-  }
-
+  // Any unsigned or legacy cookie without a valid HMAC signature is rejected
   return null;
 }

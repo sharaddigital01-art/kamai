@@ -203,8 +203,8 @@ export function ForgotPasswordModal({
       return;
     }
 
-    if (!newPassword || newPassword.length < 6) {
-      setError("New password must be at least 6 characters.");
+    if (!newPassword || newPassword.length < 8) {
+      setError("New password must be at least 8 characters.");
       return;
     }
 
@@ -266,7 +266,7 @@ export function ForgotPasswordModal({
                 </h3>
                 <p className="text-[11px] text-emerald-100">
                   {step === 1
-                    ? "Verify your email with Brevo OTP"
+                    ? "Verify your email with a one-time code"
                     : `Enter code sent to ${email}`}
                 </p>
               </div>
@@ -320,7 +320,7 @@ export function ForgotPasswordModal({
                   />
                 </div>
                 <p className="mt-1.5 text-[11px] text-ink-soft">
-                  We will dispatch a 6-digit verification code from <strong>support@kamaikaro.in</strong>.
+                  We&apos;ll send a 6-digit verification code to your email.
                 </p>
               </div>
 

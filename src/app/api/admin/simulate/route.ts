@@ -1,10 +1,18 @@
 import { NextResponse } from "next/server";
+import { getApiUser, isAdminUser } from "@/lib/auth";
 import { recordLiveConversion, incrementMockLinkClick, getLiveStats, getLiveBalances } from "@/lib/mockData";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
   try {
+    const user = await getApiUser().catch(() => null);
+    if (!isAdminUser(user)) {
+      return NextResponse.json(
+        { error: "Access denied. Admin authorization required." },
+        { status: 403 }
+      );
+    }
     const body = await req.json();
     const action = body.action || "conversion";
 

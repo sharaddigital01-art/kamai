@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCachedShortUrl, setCachedShortUrl } from "@/lib/linkCache";
 import {
@@ -268,72 +268,81 @@ export async function GET(
     const clickSubId = shortRecord?.subId || genRecord?.subId || null;
 
     if (isDatabaseConfigured()) {
-      try {
-        if (shortRecord) {
-          await prisma.$transaction([
-            prisma.shortLink.update({
-              where: { id: shortRecord.id },
-              data: { clickCount: { increment: 1 } },
-            }),
-            prisma.click.create({
-              data: {
-                shortLinkId: shortRecord.id,
-                userId: shortRecord.userId || undefined,
-                subId: shortRecord.subId || undefined,
-                ipHash,
-                userAgent: ua.slice(0, 300) || null,
-                referer,
-                deviceType: devType,
-                isBot,
-                createdAt: clickedAt,
-              },
-            }),
-          ]);
-          trackedInDb = true;
-        } else if (genRecord) {
-          await prisma.$transaction([
-            prisma.generatedLink.update({
-              where: { id: genRecord.id },
-              data: { clickCount: { increment: 1 }, lastClickedAt: clickedAt },
-            }),
-            prisma.click.create({
-              data: {
-                linkId: genRecord.id,
-                userId: genRecord.userId || undefined,
-                storeId: genRecord.storeId || undefined,
-                subId: genRecord.subId || undefined,
-                ipHash,
-                userAgent: ua.slice(0, 300) || null,
-                referer,
-                deviceType: devType,
-                isBot,
-                createdAt: clickedAt,
-              },
-            }),
-          ]);
-          trackedInDb = true;
-        } else if (dealRecord) {
-          await prisma.$transaction([
-            prisma.deal.update({
-              where: { id: dealRecord.id },
-              data: { clickCount: { increment: 1 } },
-            }),
-            prisma.click.create({
-              data: {
-                storeId: dealRecord.storeId,
-                ipHash,
-                userAgent: ua.slice(0, 300) || null,
-                referer,
-                deviceType: devType,
-                isBot,
-                createdAt: clickedAt,
-              },
-            }),
-          ]);
-          trackedInDb = true;
+      const persistSlugClick = async () => {
+        try {
+          if (shortRecord) {
+            await prisma.$transaction([
+              prisma.shortLink.update({
+                where: { id: shortRecord.id },
+                data: { clickCount: { increment: 1 } },
+              }),
+              prisma.click.create({
+                data: {
+                  shortLinkId: shortRecord.id,
+                  userId: shortRecord.userId || undefined,
+                  subId: shortRecord.subId || undefined,
+                  ipHash,
+                  userAgent: ua.slice(0, 300) || null,
+                  referer,
+                  deviceType: devType,
+                  isBot,
+                  createdAt: clickedAt,
+                },
+              }),
+            ]);
+          } else if (genRecord) {
+            await prisma.$transaction([
+              prisma.generatedLink.update({
+                where: { id: genRecord.id },
+                data: { clickCount: { increment: 1 }, lastClickedAt: clickedAt },
+              }),
+              prisma.click.create({
+                data: {
+                  linkId: genRecord.id,
+                  userId: genRecord.userId || undefined,
+                  storeId: genRecord.storeId || undefined,
+                  subId: genRecord.subId || undefined,
+                  ipHash,
+                  userAgent: ua.slice(0, 300) || null,
+                  referer,
+                  deviceType: devType,
+                  isBot,
+                  createdAt: clickedAt,
+                },
+              }),
+            ]);
+          } else if (dealRecord) {
+            await prisma.$transaction([
+              prisma.deal.update({
+                where: { id: dealRecord.id },
+                data: { clickCount: { increment: 1 } },
+              }),
+              prisma.click.create({
+                data: {
+                  storeId: dealRecord.storeId,
+                  ipHash,
+                  userAgent: ua.slice(0, 300) || null,
+                  referer,
+                  deviceType: devType,
+                  isBot,
+                  createdAt: clickedAt,
+                },
+              }),
+            ]);
+          }
+        } catch (trackErr) {
+          console.warn("Click tracking error before redirect:", trackErr);
         }
-      } catch (trackErr) {
-        console.warn("Click tracking error before redirect:", trackErr);
+      };
+
+      if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
+        try {
+          after(persistSlugClick);
+        } catch {
+          await persistSlugClick();
+        }
+      } else {
+        await persistSlugClick();
       }
     }
 

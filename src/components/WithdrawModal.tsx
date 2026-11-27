@@ -13,8 +13,16 @@ import {
   ShieldCheck,
   RotateCcw,
   Sparkles,
+  Landmark,
+  Smartphone,
 } from "lucide-react";
 import { formatINR } from "@/lib/money";
+import {
+  validateUpiInput,
+  validateBankInput,
+  formatBankSummary,
+  type PayoutMethodType,
+} from "@/lib/payoutUtils";
 
 interface WithdrawModalProps {
   isOpen: boolean;
@@ -22,7 +30,12 @@ interface WithdrawModalProps {
   availablePaise: number;
   userEmail: string;
   userName?: string;
+  defaultMethod?: PayoutMethodType;
   defaultUpiId?: string;
+  defaultAccountHolder?: string;
+  defaultBankName?: string;
+  defaultAccountLast4?: string;
+  defaultIfsc?: string;
   onSuccess?: () => void;
 }
 
@@ -32,15 +45,30 @@ export function WithdrawModal({
   availablePaise,
   userEmail,
   userName = "Kamai Karo Partner",
+  defaultMethod = "UPI",
   defaultUpiId = "",
+  defaultAccountHolder = "",
+  defaultBankName = "",
+  defaultAccountLast4 = "",
+  defaultIfsc = "",
   onSuccess,
 }: WithdrawModalProps) {
-  // Step 1 = Amount & UPI, Step 2 = OTP Verification, Step 3 = Success
+  // Step 1 = Amount & Method (UPI / Bank Transfer), Step 2 = OTP Verification, Step 3 = Success
   const [step, setStep] = useState<1 | 2 | 3>(1);
+
+  const hasSavedBank = Boolean(defaultAccountLast4 && defaultIfsc);
+  const [method, setMethod] = useState<PayoutMethodType>(
+    defaultMethod === "BANK" ? "BANK" : "UPI"
+  );
+  const [useSavedBank, setUseSavedBank] = useState<boolean>(hasSavedBank);
 
   const [amountRupees, setAmountRupees] = useState<string>("100");
   const [upiId, setUpiId] = useState<string>(defaultUpiId || "");
-  const [accountHolder, setAccountHolder] = useState<string>(userName);
+  const [accountHolder, setAccountHolder] = useState<string>(defaultAccountHolder || userName);
+  const [bankName, setBankName] = useState<string>(defaultBankName || "");
+  const [accountNumber, setAccountNumber] = useState<string>("");
+  const [confirmAccountNumber, setConfirmAccountNumber] = useState<string>("");
+  const [ifsc, setIfsc] = useState<string>(defaultIfsc || "");
 
   const [otpDigits, setOtpDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [countdown, setCountdown] = useState<number>(60);
@@ -51,23 +79,27 @@ export function WithdrawModal({
   const [error, setError] = useState<string | null>(null);
 
   const [confirmedAmountPaise, setConfirmedAmountPaise] = useState<number>(0);
-  const [confirmedUpi, setConfirmedUpi] = useState<string>("");
+  const [confirmedDestination, setConfirmedDestination] = useState<string>("");
 
   const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-  // Reset state when modal opens
+  // Reset only modal navigation/transient OTP state when opened; prefill saved payout fields
   useEffect(() => {
     if (isOpen) {
       setStep(1);
       setError(null);
       setOtpDigits(["", "", "", "", "", ""]);
       setDemoOtp(null);
+      setMethod(defaultMethod === "BANK" ? "BANK" : "UPI");
+      setUseSavedBank(Boolean(defaultAccountLast4 && defaultIfsc));
       if (defaultUpiId) setUpiId(defaultUpiId);
-      // Default amount to min 100 or available if smaller
+      if (defaultAccountHolder) setAccountHolder(defaultAccountHolder);
+      if (defaultBankName) setBankName(defaultBankName);
+      if (defaultIfsc) setIfsc(defaultIfsc);
       const defaultAmt = Math.min(Math.max(100, Math.floor(availablePaise / 100)), 500);
       setAmountRupees(defaultAmt > 0 ? String(defaultAmt) : "100");
     }
-  }, [isOpen, availablePaise, defaultUpiId]);
+  }, [isOpen, availablePaise, defaultMethod, defaultUpiId, defaultAccountHolder, defaultBankName, defaultAccountLast4, defaultIfsc]);
 
   // 60-Second Countdown Timer for Step 2
   useEffect(() => {
@@ -97,6 +129,27 @@ export function WithdrawModal({
   const parsedAmount = parseInt(amountRupees, 10) || 0;
   const parsedAmountPaise = parsedAmount * 100;
 
+  function buildSendOtpPayload(amtPaise: number) {
+    if (method === "BANK") {
+      return {
+        amountPaise: amtPaise,
+        method: "BANK" as const,
+        useSavedBank: hasSavedBank && useSavedBank,
+        accountHolder: accountHolder.trim() || userName,
+        bankName: bankName.trim(),
+        accountNumber: accountNumber.trim(),
+        confirmAccountNumber: confirmAccountNumber.trim(),
+        ifsc: ifsc.trim().toUpperCase(),
+      };
+    }
+    return {
+      amountPaise: amtPaise,
+      method: "UPI" as const,
+      upiId: upiId.trim(),
+      accountHolder: accountHolder.trim() || userName,
+    };
+  }
+
   // Step 1: Send OTP
   async function handleSendOtp(e: React.FormEvent) {
     e.preventDefault();
@@ -110,9 +163,34 @@ export function WithdrawModal({
       setError(`Amount exceeds your available balance (${formatINR(availablePaise)}).`);
       return;
     }
-    if (!upiId.trim() || !upiId.includes("@")) {
-      setError("Please enter a valid UPI ID (e.g. mobile@upi, name@oksbi).");
-      return;
+
+    let summaryDest = "";
+    if (method === "UPI") {
+      const check = validateUpiInput(upiId);
+      if (!check.ok) {
+        setError(check.error);
+        return;
+      }
+      summaryDest = `UPI: ${check.value}`;
+    } else if (hasSavedBank && useSavedBank) {
+      summaryDest = formatBankSummary(defaultBankName, defaultAccountLast4, defaultIfsc);
+    } else {
+      const check = validateBankInput({
+        accountHolder,
+        accountNumber,
+        confirmAccountNumber,
+        ifsc,
+        bankName,
+      });
+      if (!check.ok) {
+        setError(check.error);
+        return;
+      }
+      summaryDest = formatBankSummary(
+        check.value.bankName,
+        check.value.accountLast4,
+        check.value.ifsc
+      );
     }
 
     setLoading(true);
@@ -121,11 +199,7 @@ export function WithdrawModal({
       const res = await fetch("/api/withdraw/send-otp", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          amountPaise: parsedAmountPaise,
-          upiId: upiId.trim(),
-          accountHolder: accountHolder.trim() || userName,
-        }),
+        body: JSON.stringify(buildSendOtpPayload(parsedAmountPaise)),
       });
 
       const data = await res.json();
@@ -140,7 +214,7 @@ export function WithdrawModal({
         setDemoOtp(data.demoOtp);
       }
       setConfirmedAmountPaise(parsedAmountPaise);
-      setConfirmedUpi(upiId.trim());
+      setConfirmedDestination(data.destinationLabel || summaryDest);
       setCountdown(data.resendAfterSeconds || 60);
       setStep(2);
       setLoading(false);
@@ -160,11 +234,7 @@ export function WithdrawModal({
       const res = await fetch("/api/withdraw/send-otp", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          amountPaise: confirmedAmountPaise || parsedAmountPaise,
-          upiId: confirmedUpi || upiId.trim(),
-          accountHolder: accountHolder.trim() || userName,
-        }),
+        body: JSON.stringify(buildSendOtpPayload(confirmedAmountPaise || parsedAmountPaise)),
       });
 
       const data = await res.json();
@@ -367,36 +437,155 @@ export function WithdrawModal({
                 </div>
               </div>
 
-              {/* UPI ID Input */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1.5">
-                  UPI ID (VPA)
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. mobile@upi or name@oksbi"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  className="w-full rounded-2xl bg-[#F4F6F5] py-3 px-3.5 text-sm font-medium text-ink outline-none ring-1 ring-transparent focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
-                />
-                <p className="mt-1 text-[11px] text-ink-soft">
-                  Money is sent directly to Google Pay, PhonePe, Paytm, or BHIM.
-                </p>
+              {/* Method Switcher (Instant UPI vs Bank Transfer NEFT/IMPS) */}
+              <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#F4F6F5] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMethod("UPI");
+                    setError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+                    method === "UPI" ? "bg-white text-ink shadow-xs" : "text-ink-soft hover:text-ink"
+                  }`}
+                >
+                  <Smartphone className="h-3.5 w-3.5 text-[#169443]" />
+                  <span>Instant UPI</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMethod("BANK");
+                    setError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+                    method === "BANK" ? "bg-white text-ink shadow-xs" : "text-ink-soft hover:text-ink"
+                  }`}
+                >
+                  <Landmark className="h-3.5 w-3.5 text-[#169443]" />
+                  <span>Bank (NEFT/IMPS)</span>
+                </button>
               </div>
 
-              {/* Account Holder Name */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1.5">
-                  Account Holder Name
-                </label>
-                <input
-                  type="text"
-                  value={accountHolder}
-                  onChange={(e) => setAccountHolder(e.target.value)}
-                  className="w-full rounded-2xl bg-[#F4F6F5] py-2.5 px-3.5 text-sm text-ink outline-none ring-1 ring-transparent focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
-                />
-              </div>
+              {method === "UPI" ? (
+                <>
+                  {/* UPI ID Input */}
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1.5">
+                      UPI ID (VPA)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. mobile@upi or name@oksbi"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                      className="w-full rounded-2xl bg-[#F4F6F5] py-3 px-3.5 text-sm font-medium text-ink outline-none ring-1 ring-transparent focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
+                    />
+                    <p className="mt-1 text-[11px] text-ink-soft">
+                      Money is sent directly to Google Pay, PhonePe, Paytm, or BHIM.
+                    </p>
+                  </div>
+
+                  {/* Account Holder Name */}
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1.5">
+                      Account Holder Name
+                    </label>
+                    <input
+                      type="text"
+                      value={accountHolder}
+                      onChange={(e) => setAccountHolder(e.target.value)}
+                      className="w-full rounded-2xl bg-[#F4F6F5] py-2.5 px-3.5 text-sm text-ink outline-none ring-1 ring-transparent focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-3">
+                  {hasSavedBank && (
+                    <div className="rounded-2xl bg-emerald-50/80 p-3 text-xs text-[#134024] ring-1 ring-emerald-200 flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={useSavedBank}
+                          onChange={(e) => setUseSavedBank(e.target.checked)}
+                          className="accent-[#169443] h-4 w-4"
+                        />
+                        <span>Use saved: {formatBankSummary(defaultBankName, defaultAccountLast4, defaultIfsc)}</span>
+                      </label>
+                    </div>
+                  )}
+
+                  {!(hasSavedBank && useSavedBank) && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1">
+                          Account Holder Name
+                        </label>
+                        <input
+                          type="text"
+                          value={accountHolder}
+                          onChange={(e) => setAccountHolder(e.target.value)}
+                          placeholder="Full name as per bank records"
+                          className="w-full rounded-2xl bg-[#F4F6F5] py-2.5 px-3.5 text-sm text-ink outline-none focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1">
+                            Bank Name
+                          </label>
+                          <input
+                            type="text"
+                            value={bankName}
+                            onChange={(e) => setBankName(e.target.value)}
+                            placeholder="e.g. HDFC Bank"
+                            className="w-full rounded-2xl bg-[#F4F6F5] py-2.5 px-3.5 text-sm text-ink outline-none focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1">
+                            IFSC Code
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={11}
+                            value={ifsc}
+                            onChange={(e) => setIfsc(e.target.value.toUpperCase())}
+                            placeholder="HDFC0001234"
+                            className="w-full rounded-2xl bg-[#F4F6F5] py-2.5 px-3.5 text-sm font-mono uppercase text-ink outline-none focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1">
+                          Bank Account Number
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={accountNumber}
+                          onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ""))}
+                          placeholder="9–18 digit account number"
+                          className="w-full rounded-2xl bg-[#F4F6F5] py-2.5 px-3.5 text-sm font-mono text-ink outline-none focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold uppercase tracking-wide text-ink mb-1">
+                          Confirm Account Number
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={confirmAccountNumber}
+                          onChange={(e) => setConfirmAccountNumber(e.target.value.replace(/\D/g, ""))}
+                          placeholder="Re-enter account number"
+                          className="w-full rounded-2xl bg-[#F4F6F5] py-2.5 px-3.5 text-sm font-mono text-ink outline-none focus:bg-white focus:ring-2 focus:ring-[#169443] transition"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -429,7 +618,7 @@ export function WithdrawModal({
                     <p className="font-display text-lg font-black text-ink">
                       {formatINR(confirmedAmountPaise)}
                     </p>
-                    <p className="text-[11px] text-ink-soft mt-0.5">UPI: {confirmedUpi}</p>
+                    <p className="text-[11px] text-ink-soft mt-0.5">{confirmedDestination}</p>
                   </div>
                   <button
                     type="button"
@@ -447,7 +636,7 @@ export function WithdrawModal({
 
               <p className="text-center text-xs text-ink-soft">
                 <Mail className="inline-block h-3.5 w-3.5 text-[#169443] mr-1 -mt-0.5" />
-                Enter the 6-digit confirmation code sent to <strong className="text-ink">{userEmail}</strong> via <em>support@kamaikaro.in</em>.
+                Enter the 6-digit confirmation code sent to <strong className="text-ink">{userEmail}</strong>.
               </p>
 
               {/* Demo OTP Helper Badge */}
@@ -550,7 +739,7 @@ export function WithdrawModal({
               <div className="rounded-2xl bg-[#F4F6F5] p-3.5 text-xs text-left space-y-2">
                 <div className="flex justify-between">
                   <span className="text-ink-soft">Destination:</span>
-                  <span className="font-mono font-bold text-ink">{confirmedUpi}</span>
+                  <span className="font-mono font-bold text-ink">{confirmedDestination}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-ink-soft">Status:</span>

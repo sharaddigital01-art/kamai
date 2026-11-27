@@ -14,7 +14,7 @@ import {
   createMockUser,
 } from "@/lib/mockData";
 import { AUTH_COOKIE, isAdminEmail, signAuthPayload } from "@/lib/auth";
-import { normalizeIdentifier, verifyLoginOtp } from "@/lib/otp";
+import { normalizeIdentifier, verifyLoginOtpAsync } from "@/lib/otp";
 
 export const runtime = "nodejs";
 
@@ -70,7 +70,7 @@ export async function POST(req: Request) {
       }
 
       // Verify OTP against unified Brevo store or mock/test OTP 123456
-      const verification = verifyLoginOtp({
+      const verification = await verifyLoginOtpAsync({
         identifier: norm.normalized,
         otp,
         cookieToken,
@@ -177,8 +177,10 @@ export async function POST(req: Request) {
           createdAt: user.createdAt || new Date().toISOString(),
         };
 
-        store.set(AUTH_COOKIE, encodeURIComponent(JSON.stringify(sessionPayload)), {
-          httpOnly: false,
+        const token = await signAuthPayload(sessionPayload);
+        store.set(AUTH_COOKIE, token, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
           sameSite: "lax",
           path: "/",
           maxAge: 60 * 60 * 24 * 7,

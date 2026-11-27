@@ -158,12 +158,12 @@ export function EarnKaroFooter() {
                 <p className="text-white/70 mb-3">Join our community for hot daily deals and exclusive bonus codes:</p>
                 <div className="flex flex-wrap gap-2.5">
                   <a
-                    href="https://t.me/kamaikaro_bot"
+                    href="https://t.me/kamaikaro01"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-1.5 rounded-full bg-[#0088cc]/20 text-[#00aaff] px-3 py-1.5 font-semibold hover:bg-[#0088cc]/30 transition"
                   >
-                    <Send className="h-3.5 w-3.5" /> Telegram Channel
+                    <Send className="h-3.5 w-3.5" /> Official Telegram Channel
                   </a>
                   <a
                     href="https://instagram.com"
@@ -215,40 +215,36 @@ export function EarnKaroFooter() {
             {openSections.download && (
               <div className="px-3.5 pb-4 pt-2 border-t border-white/5 space-y-3">
                 <p className="text-white/70">
-                  Earn on the go! Download the Kamai Karo App for faster link generation and instant sale alerts:
+                  Mobile apps for Android and iOS are currently in development. Bookmark our web app for instant link sharing!
                 </p>
                 <div className="flex flex-wrap gap-3">
-                  {/* Google Play Badge */}
-                  <a
-                    href="https://play.google.com/store"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-2.5 rounded-xl bg-black/40 px-3.5 py-2 ring-1 ring-white/20 hover:bg-black/60 transition"
+                  {/* Google Play Badge (Coming Soon) */}
+                  <div
+                    aria-disabled="true"
+                    className="flex items-center gap-2.5 rounded-xl bg-black/40 px-3.5 py-2 ring-1 ring-white/15 opacity-80 cursor-default select-none"
                   >
                     <svg className="h-5 w-5 fill-current text-[#22c55e]" viewBox="0 0 24 24">
                       <path d="M3.609 1.814L13.793 12 3.61 22.186c-.378-.344-.61-.84-.61-1.424V3.238c0-.584.232-1.08.61-1.424zM15.207 13.414l2.428 2.429-11.838 6.765 9.41-9.194zm0-2.828l-9.41-9.194 11.838 6.765-2.428 2.429zm1.414 1.414l3.197 3.197c.563.322 1.182.262 1.637-.193.455-.455.515-1.074.193-1.637l-3.613-2.065-1.414.698z" />
                     </svg>
                     <div className="text-left">
-                      <p className="text-[9px] uppercase tracking-wider text-white/60 leading-none">GET IT ON</p>
+                      <p className="text-[9px] uppercase tracking-wider text-emerald-300 font-bold leading-none">COMING SOON</p>
                       <p className="text-xs font-bold text-white leading-tight">Google Play</p>
                     </div>
-                  </a>
+                  </div>
 
-                  {/* App Store Badge */}
-                  <a
-                    href="https://apple.com/app-store"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-2.5 rounded-xl bg-black/40 px-3.5 py-2 ring-1 ring-white/20 hover:bg-black/60 transition"
+                  {/* App Store Badge (Coming Soon) */}
+                  <div
+                    aria-disabled="true"
+                    className="flex items-center gap-2.5 rounded-xl bg-black/40 px-3.5 py-2 ring-1 ring-white/15 opacity-80 cursor-default select-none"
                   >
                     <svg className="h-5 w-5 fill-current text-white" viewBox="0 0 24 24">
                       <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.85c.66-.82 1.11-1.96.99-3.1-.96.04-2.12.64-2.8 1.44-.6.69-1.12 1.83-0.98 2.94 1.07.08 2.15-.55 2.79-1.28z" />
                     </svg>
                     <div className="text-left">
-                      <p className="text-[9px] uppercase tracking-wider text-white/60 leading-none">DOWNLOAD ON THE</p>
+                      <p className="text-[9px] uppercase tracking-wider text-emerald-300 font-bold leading-none">COMING SOON</p>
                       <p className="text-xs font-bold text-white leading-tight">App Store</p>
                     </div>
-                  </a>
+                  </div>
                 </div>
               </div>
             )}

@@ -14,8 +14,20 @@ export const dynamic = "force-dynamic";
  * Also supports `x-cron-secret` and fallback `?secret=` for debugging.
  */
 function isCronAuthorized(req: Request): boolean {
-  const expectedSecret =
-    process.env.CRON_SECRET?.trim() || "kamaikaro-cron-secret-2026";
+  const isProd = process.env.NODE_ENV === "production";
+  const expectedSecret = process.env.CRON_SECRET?.trim();
+
+  if (!expectedSecret) {
+    if (isProd) {
+      console.error("[Cron Auth] CRON_SECRET is not configured in production.");
+      return false;
+    }
+    const fallbackSecret = "kamaikaro-cron-secret-2026";
+    const authHeader = req.headers.get("authorization")?.trim();
+    if (authHeader && (authHeader.slice(7).trim() === fallbackSecret || authHeader === fallbackSecret)) return true;
+    if (req.headers.get("x-cron-secret")?.trim() === fallbackSecret) return true;
+    return false;
+  }
 
   const authHeader = req.headers.get("authorization")?.trim();
   if (authHeader) {
@@ -35,14 +47,15 @@ function isCronAuthorized(req: Request): boolean {
     return true;
   }
 
-  try {
-    const url = new URL(req.url);
-    const querySecret = url.searchParams.get("secret")?.trim();
-    if (querySecret && querySecret === expectedSecret) {
-      return true;
-    }
-  } catch {
-    // ignore URL parse errors
+  // Only allow ?secret= in non-production test environments
+  if (!isProd) {
+    try {
+      const url = new URL(req.url);
+      const querySecret = url.searchParams.get("secret")?.trim();
+      if (querySecret && querySecret === expectedSecret) {
+        return true;
+      }
+    } catch {}
   }
 
   return false;

@@ -31,10 +31,10 @@ const PROMO_TILES = [
   },
   {
     title: "Telegram Hot Deals",
-    tag: "Join 200k+ Users",
+    tag: "Official Channel",
     icon: Send,
     gradient: "from-sky-500 to-blue-600",
-    href: "https://t.me/kamaikaro_bot",
+    href: "https://t.me/kamaikaro01",
     external: true,
     textColor: "text-white",
     bgTint: "bg-sky-50",

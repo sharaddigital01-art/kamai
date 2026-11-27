@@ -5,44 +5,114 @@ import { Timer, Copy, Check, MessageCircle, Flame } from "lucide-react";
 import { formatINR } from "@/lib/money";
 import { BrandLogo } from "@/components/BrandLogo";
 import { useMakeLink } from "@/store/makeLink";
+import { useAuth } from "@/context/AuthContext";
+import {
+  resolveAttributedDealLink,
+  buildCleanDealShareMessage,
+} from "@/lib/dealShare";
 
-export function FlashDealHero() {
+function getUtcDailyCountdown(expiresAt?: string | number) {
+  const now = Date.now();
+  let targetMs: number;
+  if (expiresAt) {
+    targetMs = typeof expiresAt === "number" ? expiresAt : Date.parse(expiresAt);
+  } else {
+    const d = new Date(now);
+    targetMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0);
+  }
+  const diffSec = Math.max(0, Math.floor((targetMs - now) / 1000));
+  return {
+    hours: Math.floor(diffSec / 3600),
+    minutes: Math.floor((diffSec % 3600) / 60),
+    seconds: diffSec % 60,
+  };
+}
+
+export function FlashDealHero({ expiresAt }: { expiresAt?: string | number } = {}) {
   const [copied, setCopied] = useState(false);
-  const [timeLeft, setTimeLeft] = useState({ hours: 4, minutes: 23, seconds: 45 });
+  const [busy, setBusy] = useState(false);
+  const [attributedUrl, setAttributedUrl] = useState<string | null>(null);
+  const [timeLeft, setTimeLeft] = useState({ hours: 0, minutes: 0, seconds: 0 });
   const openModal = useMakeLink((s) => s.openModal);
+  const { user } = useAuth();
 
   useEffect(() => {
+    setTimeLeft(getUtcDailyCountdown(expiresAt));
     const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev.seconds > 0) return { ...prev, seconds: prev.seconds - 1 };
-        if (prev.minutes > 0) return { ...prev, minutes: 59, seconds: 59 };
-        if (prev.hours > 0) return { hours: prev.hours - 1, minutes: 59, seconds: 59 };
-        return { hours: 4, minutes: 23, seconds: 45 };
-      });
+      setTimeLeft(getUtcDailyCountdown(expiresAt));
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [expiresAt]);
 
   const dealTitle = "NASHER MILES Luggage Set of 3 (Cabin, Medium & Large Hard Trolley Bags)";
-  const productUrl = "https://www.flipkart.com/search?q=nasher+miles+luggage+set";
+  const productUrl =
+    "https://www.flipkart.com/nasher-miles-hard-sided-luggage-set-3/p/itm9b1f8c4e3a210";
   const pricePaise = 499900;
   const mrpPaise = 4798500;
   const profitPaise = 31993; // 6.4% of 4999
 
-  function copyDeal(e: React.MouseEvent) {
+  async function ensureAttributedLink(): Promise<string | null> {
+    if (attributedUrl) return attributedUrl;
+    if (!user) {
+      openModal({ input: productUrl, dealId: "flash-luggage3", autoConvert: false });
+      return null;
+    }
+    setBusy(true);
+    try {
+      const res = await resolveAttributedDealLink(productUrl);
+      if (res.unauthenticated) {
+        openModal({ input: productUrl, dealId: "flash-luggage3", autoConvert: false });
+        return null;
+      }
+      if (res.shortUrl) {
+        setAttributedUrl(res.shortUrl);
+        return res.shortUrl;
+      }
+      openModal({ input: productUrl, dealId: "flash-luggage3", autoConvert: true });
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyDeal(e: React.MouseEvent) {
     e.stopPropagation();
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const text = `🔥 FLASH DEAL! ${dealTitle} at just ${formatINR(pricePaise)} (was ${formatINR(mrpPaise)}, 90% OFF)! Earn ${formatINR(profitPaise)} Profit: ${origin}/r/luggage3`;
-    navigator.clipboard?.writeText(text);
+    if (busy) return;
+    const shareUrl = await ensureAttributedLink();
+    if (!shareUrl) return;
+    await navigator.clipboard?.writeText(shareUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
 
-  function shareWhatsApp(e: React.MouseEvent) {
+  async function shareWhatsApp(e: React.MouseEvent) {
     e.stopPropagation();
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const text = `🔥 *FLASH DEAL OF THE DAY* 🔥\n*${dealTitle}*\n\n💰 *Offer Price:* ${formatINR(pricePaise)} (MRP ~${formatINR(mrpPaise)}~ - 90% OFF!)\n🤑 *You Also Earn:* Flat 6.4% Profit (${formatINR(profitPaise)})\n\n👉 *Buy via Profit Link:* ${origin}/r/luggage3`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+    if (busy) return;
+    if (!user) {
+      openModal({ input: productUrl, dealId: "flash-luggage3", autoConvert: false });
+      return;
+    }
+    const popup = typeof window !== "undefined" ? window.open("", "_blank") : null;
+    const shareUrl = await ensureAttributedLink();
+    if (!shareUrl) {
+      popup?.close();
+      return;
+    }
+    const text = buildCleanDealShareMessage({
+      storeName: "Flipkart",
+      title: dealTitle,
+      pricePaise,
+      mrpPaise,
+      discountPct: 90,
+      shareUrl,
+      isFlash: true,
+    });
+    const waHref = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    if (popup) {
+      popup.location.href = waHref;
+    } else {
+      window.open(waHref, "_blank", "noopener,noreferrer");
+    }
   }
 
   return (

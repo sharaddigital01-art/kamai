@@ -70,6 +70,25 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid URL format." }, { status: 422 });
   }
 
+  const host = parsedUrl.hostname.toLowerCase().replace(/\.$/, "");
+  if (
+    (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") ||
+    parsedUrl.username ||
+    parsedUrl.password ||
+    /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.|\[::1\])/i.test(host) ||
+    host.split(".").some((label) => label.startsWith("xn--"))
+  ) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "SUSPICIOUS_URL",
+          message: "Links from local, private, or suspicious domains cannot be converted.",
+        },
+      },
+      { status: 422 }
+    );
+  }
+
   // Get user context — authentication required; anonymous callers must not bleed into admin subid.
   const user = await getApiUser().catch(() => null);
   if (!user) {
@@ -80,6 +99,20 @@ export async function POST(req: Request) {
   }
   const userId = user.id;
   const userPrefix = user.subIdPrefix || "ek";
+
+  // Strict merchant domain allowlist check BEFORE Amazon/Cuelinks/DB operations
+  if (!detected) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "UNSUPPORTED_STORE",
+          message:
+            "Unsupported store domain. Please paste a valid product link from Amazon, Flipkart, Myntra, Ajio, Nykaa, Croma, Tata CLiQ, JioMart, Samsung, BoAt, Puma, or another supported partner.",
+        },
+      },
+      { status: 422 }
+    );
+  }
 
   // Check if link is Amazon -> use Native Amazon Associates Engine
   if (isAmazonUrl(extracted)) {

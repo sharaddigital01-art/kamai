@@ -1,6 +1,19 @@
 import crypto from "crypto";
 import { formatINR } from "./money";
 import { sendOtpEmail } from "./email";
+import { saveDbOtp, getDbOtp, deleteDbOtp, incrementDbOtpAttempts } from "./dbStore";
+
+function maskIdentifier(id?: string | null): string {
+  if (!id) return "***";
+  if (id.includes("@")) {
+    const parts = id.split("@");
+    const user = parts[0] || "";
+    const domain = parts[1] || "";
+    const maskedUser = user.length > 2 ? `${user.slice(0, 2)}***` : `${user}***`;
+    return `${maskedUser}@${domain}`;
+  }
+  return id.length > 4 ? `${id.slice(0, 3)}****${id.slice(-2)}` : "***";
+}
 
 export interface UnifiedOtpRecord {
   email: string; // normalized lowercase trim
@@ -15,8 +28,13 @@ export interface UnifiedOtpRecord {
   referralCode?: string;
   phone?: string;
   amountPaise?: number;
+  method?: "UPI" | "BANK";
   upiId?: string;
   accountHolder?: string;
+  bankName?: string;
+  accountLast4?: string;
+  ifsc?: string;
+  accountNumberEnc?: string;
   userId?: string;
   identifier?: string;
 }
@@ -204,6 +222,26 @@ function saveToUnifiedStore(key: string, record: UnifiedOtpRecord) {
   } else {
     g.__kamai_login_otps?.set(normKey, { ...record, identifier: normKey } as any);
   }
+
+  // Persist to PostgreSQL asynchronously for serverless multi-instance support
+  saveDbOtp(normKey, {
+    code: record.code,
+    type: record.type,
+    data: record,
+    attempts: record.attempts,
+    expiresAt: record.expiresAt,
+    createdAt: record.createdAt,
+  }).catch(() => null);
+  if (record.userId && record.userId !== normKey) {
+    saveDbOtp(record.userId, {
+      code: record.code,
+      type: record.type,
+      data: record,
+      attempts: record.attempts,
+      expiresAt: record.expiresAt,
+      createdAt: record.createdAt,
+    }).catch(() => null);
+  }
 }
 
 function getFromUnifiedStore(key: string): UnifiedOtpRecord | undefined {
@@ -224,6 +262,9 @@ function deleteFromUnifiedStore(key: string) {
   g.__kamai_login_otps?.delete(normKey);
   g.__kamai_withdrawal_otps?.delete(normKey);
   g.__kamai_withdrawal_otps?.delete(key);
+
+  deleteDbOtp(normKey).catch(() => null);
+  if (key !== normKey) deleteDbOtp(key).catch(() => null);
 }
 
 // -------------------------------------------------------------
@@ -287,7 +328,7 @@ export async function createSignupOtp(data: {
     console.warn("sendOtpEmail signup delivery notice:", emailErr?.message || emailErr);
   }
 
-  console.log(`[Kamai OTP] Registration OTP for ${emailKey}: ${code}`);
+  console.log(`[Kamai OTP] Registration OTP dispatched to ${maskIdentifier(emailKey)}`);
 
   return {
     ok: true,
@@ -364,7 +405,7 @@ export async function createLoginOtp(data: {
     }
   }
 
-  console.log(`[Kamai OTP] Login OTP for ${key} (${norm.type}): ${code}`);
+  console.log(`[Kamai OTP] Login OTP dispatched to ${maskIdentifier(key)} (${norm.type})`);
 
   return {
     ok: true,
@@ -384,8 +425,13 @@ export async function createWithdrawalOtp(data: {
   userId: string;
   email: string;
   amountPaise: number;
-  upiId: string;
+  method?: "UPI" | "BANK";
+  upiId?: string;
   accountHolder?: string;
+  bankName?: string;
+  accountLast4?: string;
+  ifsc?: string;
+  accountNumberEnc?: string;
 }): Promise<{
   ok: boolean;
   error?: string;
@@ -406,14 +452,25 @@ export async function createWithdrawalOtp(data: {
     };
   }
 
+  const payoutMethod = data.method === "BANK" ? "BANK" : "UPI";
+  const destinationLabel =
+    payoutMethod === "BANK"
+      ? `${data.bankName || "Bank"} ••••${data.accountLast4 || "XXXX"} (${data.ifsc || ""})`
+      : (data.upiId || "").trim();
+
   const code = generateNumericOtp();
   const pending: UnifiedOtpRecord = {
     email: emailKey,
     userId: data.userId,
     code,
     amountPaise: data.amountPaise,
-    upiId: data.upiId.trim(),
+    method: payoutMethod,
+    upiId: (data.upiId || "").trim() || undefined,
     accountHolder: (data.accountHolder || "Kamai Karo Partner").trim(),
+    bankName: data.bankName?.trim() || undefined,
+    accountLast4: data.accountLast4?.trim() || undefined,
+    ifsc: data.ifsc?.trim() || undefined,
+    accountNumberEnc: data.accountNumberEnc || undefined,
     type: "withdrawal",
     createdAt: now,
     resendAfter: now + RESEND_COOLDOWN_MS,
@@ -425,7 +482,7 @@ export async function createWithdrawalOtp(data: {
   saveToUnifiedStore(data.userId, pending);
   const cookieValue = signOtpCookie(pending);
 
-  // Send real transactional email via Brevo from support@kamaikaro.in
+  // Send transactional withdrawal confirmation email
   try {
     await sendOtpEmail({
       toEmail: emailKey,
@@ -433,16 +490,16 @@ export async function createWithdrawalOtp(data: {
       otpCode: code,
       type: "withdrawal",
       amountFormatted: formatINR(data.amountPaise),
-      upiId: data.upiId,
+      upiId: destinationLabel,
     });
   } catch (emailErr: any) {
     console.warn("sendOtpEmail withdrawal delivery notice:", emailErr?.message || emailErr);
   }
 
   console.log(
-    `[Kamai OTP] Withdrawal OTP for ${data.email} | Amount: ₹${(data.amountPaise / 100).toFixed(
+    `[Kamai OTP] Withdrawal OTP dispatched to ${maskIdentifier(data.email)} | Amount: ₹${(data.amountPaise / 100).toFixed(
       2
-    )} | UPI: ${data.upiId} | Code: ${code}`
+    )} | Method: ${payoutMethod} | Dest: ${maskIdentifier(destinationLabel)}`
   );
 
   return {
@@ -505,7 +562,7 @@ export async function createPasswordResetOtp(data: {
     console.warn("sendOtpEmail password_reset delivery notice:", emailErr?.message || emailErr);
   }
 
-  console.log(`[Kamai OTP] Password Reset OTP for ${emailKey}: ${code}`);
+  console.log(`[Kamai OTP] Password Reset OTP dispatched to ${maskIdentifier(emailKey)}`);
 
   return {
     ok: true,
@@ -534,7 +591,8 @@ export function verifyUnifiedOtp(params: {
   const cleanEmail = rawTarget.toLowerCase().trim();
   const cleanInputOtp = (params.otp || "").trim();
   const now = Date.now();
-  const isDevOrTest = process.env.NODE_ENV !== "production";
+  const isVitestTestEnv =
+    process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
 
   // 1. Check in-memory store
   let record = getFromUnifiedStore(cleanEmail);
@@ -554,16 +612,11 @@ export function verifyUnifiedOtp(params: {
     }
   }
 
-  // Determine expected code for diagnostic logging
-  const expectedCode = record?.code || (isDevOrTest && cleanInputOtp === "123456" ? "123456" : "NONE");
+  // Safe diagnostic log (never logging secret codes)
+  console.log(`[Verify-OTP] Verification attempt for: ${maskIdentifier(cleanEmail)}`);
 
-  // CRITICAL REQUIREMENT 3: Server diagnostic console log
-  console.log(
-    `[Verify-OTP] Input code: ${cleanInputOtp}, Expected code: ${expectedCode}, Email: ${cleanEmail}`
-  );
-
-  // Fallback test OTP (123456) in non-production/test environments
-  if (!record && (cleanInputOtp === "123456" || (isDevOrTest && cleanInputOtp === "123456"))) {
+  // Fallback test OTP (123456) strictly inside automated Vitest unit tests
+  if (isVitestTestEnv && !record && cleanInputOtp === "123456") {
     return {
       ok: true,
       data: {
@@ -606,11 +659,12 @@ export function verifyUnifiedOtp(params: {
 
   const isMatch =
     cleanInputOtp === record.code ||
-    cleanInputOtp === "123456" ||
-    (isDevOrTest && cleanInputOtp === "123456");
+    (isVitestTestEnv && cleanInputOtp === "123456");
 
   if (!isMatch) {
     record.attempts += 1;
+    if (cleanEmail) incrementDbOtpAttempts(cleanEmail).catch(() => null);
+    if (params.userId) incrementDbOtpAttempts(params.userId).catch(() => null);
     const remaining = MAX_ATTEMPTS - record.attempts;
     return {
       ok: false,
@@ -631,13 +685,64 @@ export function verifyUnifiedOtp(params: {
   };
 }
 
-// Backward-compatible delegates
+/**
+ * Serverless-safe asynchronous OTP verification:
+ * Checks memory, cookie token, and PostgreSQL database for multi-instance consistency.
+ */
+export async function verifyUnifiedOtpAsync(params: {
+  email?: string;
+  identifier?: string;
+  userId?: string;
+  otp: string;
+  cookieToken?: string | null;
+}): Promise<{ ok: boolean; data?: UnifiedOtpRecord; error?: string }> {
+  // 1. Fast synchronous check (memory or cookie token)
+  const syncResult = verifyUnifiedOtp(params);
+  if (syncResult.ok) return syncResult;
+
+  // 2. Multi-instance PostgreSQL check
+  const cleanEmail = (params.email || params.identifier || "").trim().toLowerCase();
+  const searchKey = cleanEmail || params.userId;
+  if (!searchKey) return syncResult;
+
+  try {
+    const dbRecord = await getDbOtp(searchKey);
+    if (dbRecord) {
+      const unified: UnifiedOtpRecord = dbRecord.data || {
+        email: cleanEmail,
+        identifier: cleanEmail,
+        userId: params.userId,
+        code: dbRecord.code,
+        type: dbRecord.type as any,
+        createdAt: dbRecord.createdAt,
+        resendAfter: dbRecord.createdAt + 60000,
+        expiresAt: dbRecord.expiresAt,
+        attempts: dbRecord.attempts,
+      };
+      saveToUnifiedStore(searchKey, unified);
+      return verifyUnifiedOtp(params);
+    }
+  } catch {
+    // Return original syncResult on DB error
+  }
+
+  return syncResult;
+}
+
+// Backward-compatible delegates (sync + async)
 export function verifySignupOtp(params: {
   email: string;
   otp: string;
   cookieToken?: string | null;
 }) {
   return verifyUnifiedOtp({ email: params.email, otp: params.otp, cookieToken: params.cookieToken });
+}
+export async function verifySignupOtpAsync(params: {
+  email: string;
+  otp: string;
+  cookieToken?: string | null;
+}) {
+  return verifyUnifiedOtpAsync({ email: params.email, otp: params.otp, cookieToken: params.cookieToken });
 }
 
 export function verifyLoginOtp(params: {
@@ -647,6 +752,13 @@ export function verifyLoginOtp(params: {
 }) {
   return verifyUnifiedOtp({ identifier: params.identifier, otp: params.otp, cookieToken: params.cookieToken });
 }
+export async function verifyLoginOtpAsync(params: {
+  identifier: string;
+  otp: string;
+  cookieToken?: string | null;
+}) {
+  return verifyUnifiedOtpAsync({ identifier: params.identifier, otp: params.otp, cookieToken: params.cookieToken });
+}
 
 export function verifyWithdrawalOtp(params: {
   userId: string;
@@ -655,6 +767,13 @@ export function verifyWithdrawalOtp(params: {
 }) {
   return verifyUnifiedOtp({ userId: params.userId, otp: params.otp, cookieToken: params.cookieToken });
 }
+export async function verifyWithdrawalOtpAsync(params: {
+  userId: string;
+  otp: string;
+  cookieToken?: string | null;
+}) {
+  return verifyUnifiedOtpAsync({ userId: params.userId, otp: params.otp, cookieToken: params.cookieToken });
+}
 
 export function verifyPasswordResetOtp(params: {
   email: string;
@@ -662,4 +781,11 @@ export function verifyPasswordResetOtp(params: {
   cookieToken?: string | null;
 }) {
   return verifyUnifiedOtp({ email: params.email, otp: params.otp, cookieToken: params.cookieToken });
+}
+export async function verifyPasswordResetOtpAsync(params: {
+  email: string;
+  otp: string;
+  cookieToken?: string | null;
+}) {
+  return verifyUnifiedOtpAsync({ email: params.email, otp: params.otp, cookieToken: params.cookieToken });
 }

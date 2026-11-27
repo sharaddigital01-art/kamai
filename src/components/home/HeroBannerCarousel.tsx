@@ -76,7 +76,7 @@ const STATIC_BANNERS: Banner[] = [
     bgGradient: "from-[#232F3E] via-[#37475A] to-[#FF9900]",
     accentColor: "#FF9900",
     store: "Amazon",
-    link: "/?store=flipkart",
+    link: "/?store=amazon",
     cta: "Grab Top Deals",
   },
 ];
@@ -115,8 +115,8 @@ export function HeroBannerCarousel({ banners }: HeroBannerCarouselProps) {
                 "https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=1200&q=80";
             }}
           />
-          {/* Gradient Tint Overlay */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/20 p-4 sm:p-6 text-white flex flex-col justify-between">
+          {/* Gradient Tint Overlay (with horizontal arrow clearance) */}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/20 px-10 py-4 sm:px-12 sm:py-6 text-white flex flex-col justify-between">
             {/* Top Badge */}
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-black uppercase text-amber-950 shadow-xs">
@@ -187,9 +187,9 @@ export function HeroBannerCarousel({ banners }: HeroBannerCarouselProps) {
 
   return (
     <div className="relative mt-2 overflow-hidden rounded-2xl shadow-md">
-      {/* Slide Container */}
+      {/* Slide Container (with left/right arrow clearance) */}
       <div
-        className={`relative min-h-[160px] bg-gradient-to-r ${banner.bgGradient} p-4 sm:p-6 text-white transition-all duration-500 flex flex-col justify-between`}
+        className={`relative min-h-[160px] bg-gradient-to-r ${banner.bgGradient} px-10 py-4 sm:px-12 sm:py-6 text-white transition-all duration-500 flex flex-col justify-between`}
       >
         {/* Top Badges */}
         <div className="flex items-center justify-between gap-2">

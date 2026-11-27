@@ -6,17 +6,29 @@ import { prisma } from "@/lib/prisma";
 import {
   isDatabaseConfigured,
   getUserBalances,
-  DEMO_USER,
+  MOCK_PAYOUT,
 } from "@/lib/mockData";
-import { isValidUpiId, createWithdrawalOtp } from "@/lib/otp";
+import { createWithdrawalOtp } from "@/lib/otp";
 import { formatINR } from "@/lib/money";
+import {
+  validateUpiInput,
+  validateBankInput,
+  formatBankSummary,
+} from "@/lib/payoutUtils";
+import { encryptAccountNumber } from "@/lib/payoutCrypto";
 
 export const runtime = "nodejs";
 
 const SendOtpSchema = z.object({
   amountPaise: z.number().int().min(10000, "Minimum withdrawal is ₹100 (10,000 paise)"),
-  upiId: z.string().trim().min(3, "Please enter a valid UPI ID"),
+  method: z.enum(["UPI", "BANK"]).optional().default("UPI"),
+  upiId: z.string().trim().optional(),
   accountHolder: z.string().trim().optional(),
+  bankName: z.string().trim().optional(),
+  accountNumber: z.string().trim().optional(),
+  confirmAccountNumber: z.string().trim().optional(),
+  ifsc: z.string().trim().optional(),
+  useSavedBank: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
@@ -38,14 +50,71 @@ export async function POST(req: Request) {
       );
     }
 
-    const { amountPaise, upiId, accountHolder } = result.data;
+    const {
+      amountPaise,
+      method,
+      upiId,
+      accountHolder,
+      bankName,
+      accountNumber,
+      confirmAccountNumber,
+      ifsc,
+      useSavedBank,
+    } = result.data;
 
-    // Validate UPI ID structure
-    if (!isValidUpiId(upiId)) {
-      return NextResponse.json(
-        { error: "Invalid UPI ID format. Examples: rahul@oksbi, payment@paytm, 9876543210@upi" },
-        { status: 400 }
-      );
+    let resolvedUpiId: string | undefined;
+    let resolvedHolder = (accountHolder || user.name || "Kamai Karo Partner").trim();
+    let resolvedBankName: string | undefined;
+    let resolvedLast4: string | undefined;
+    let resolvedIfsc: string | undefined;
+    let resolvedEnc: string | undefined;
+    let destinationLabel = "";
+
+    if (method === "BANK") {
+      if (useSavedBank) {
+        let saved: any = null;
+        if (isDatabaseConfigured()) {
+          saved = await prisma.payoutAccount.findUnique({ where: { userId: user.id } }).catch(() => null);
+        } else if (MOCK_PAYOUT.userId === user.id && MOCK_PAYOUT.method === "BANK") {
+          saved = MOCK_PAYOUT;
+        }
+
+        if (!saved || !saved.accountLast4 || !saved.ifsc || !saved.accountNumberEnc) {
+          return NextResponse.json(
+            { error: "No saved bank account found. Please enter your bank details below." },
+            { status: 400 }
+          );
+        }
+        resolvedHolder = saved.accountHolder || resolvedHolder;
+        resolvedBankName = saved.bankName || "Bank";
+        resolvedLast4 = saved.accountLast4;
+        resolvedIfsc = saved.ifsc;
+        resolvedEnc = saved.accountNumberEnc;
+      } else {
+        const bankCheck = validateBankInput({
+          accountHolder: resolvedHolder,
+          accountNumber: accountNumber || "",
+          confirmAccountNumber: confirmAccountNumber ?? accountNumber ?? "",
+          ifsc: ifsc || "",
+          bankName: bankName || "",
+        });
+        if (!bankCheck.ok) {
+          return NextResponse.json({ error: bankCheck.error }, { status: 400 });
+        }
+        resolvedHolder = bankCheck.value.accountHolder;
+        resolvedBankName = bankCheck.value.bankName;
+        resolvedLast4 = bankCheck.value.accountLast4;
+        resolvedIfsc = bankCheck.value.ifsc;
+        resolvedEnc = encryptAccountNumber(bankCheck.value.accountNumber);
+      }
+      destinationLabel = formatBankSummary(resolvedBankName, resolvedLast4, resolvedIfsc);
+    } else {
+      const upiCheck = validateUpiInput(upiId || "");
+      if (!upiCheck.ok) {
+        return NextResponse.json({ error: upiCheck.error }, { status: 400 });
+      }
+      resolvedUpiId = upiCheck.value;
+      destinationLabel = `UPI: ${resolvedUpiId}`;
     }
 
     // Check available balance
@@ -98,8 +167,13 @@ export async function POST(req: Request) {
       userId: user.id,
       email: userEmail,
       amountPaise,
-      upiId,
-      accountHolder: accountHolder || user.name || "Kamai Karo Partner",
+      method,
+      upiId: resolvedUpiId,
+      accountHolder: resolvedHolder,
+      bankName: resolvedBankName,
+      accountLast4: resolvedLast4,
+      ifsc: resolvedIfsc,
+      accountNumberEnc: resolvedEnc,
     });
 
     if (!otpResult.ok) {
@@ -124,11 +198,14 @@ export async function POST(req: Request) {
       // outside request scope
     }
 
+    const isVitest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+
     return NextResponse.json({
       success: true,
       message: `A 6-digit confirmation OTP has been sent to ${userEmail}.`,
+      destinationLabel,
       resendAfterSeconds: otpResult.resendAfterSeconds || 60,
-      demoOtp: process.env.NODE_ENV !== "production" ? otpResult.code : undefined,
+      demoOtp: isVitest ? otpResult.code : undefined,
     });
   } catch (err: any) {
     console.error("send-withdrawal-otp error:", err);

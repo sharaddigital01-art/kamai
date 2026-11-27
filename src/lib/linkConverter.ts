@@ -25,7 +25,14 @@ export type StoreSlug =
   | "nykaa"
   | "tatacliq"
   | "croma"
-  | "jiomart";
+  | "jiomart"
+  | "samsung"
+  | "mamaearth"
+  | "dominos"
+  | "boat"
+  | "puma"
+  | "makemytrip"
+  | "meesho";
 
 export type LinkErrorCode =
   | "EMPTY_INPUT"
@@ -142,6 +149,69 @@ export const STORE_RULES: Readonly<Record<StoreSlug, StoreRule>> = {
     domains: ["jiomart.com"],
     shortDomains: [],
     canonicalHost: "www.jiomart.com",
+    strategy: "network",
+    stripParams: [],
+  },
+  samsung: {
+    slug: "samsung",
+    name: "Samsung",
+    domains: ["samsung.com"],
+    shortDomains: [],
+    canonicalHost: "www.samsung.com",
+    strategy: "network",
+    stripParams: [],
+  },
+  mamaearth: {
+    slug: "mamaearth",
+    name: "Mamaearth",
+    domains: ["mamaearth.in"],
+    shortDomains: [],
+    canonicalHost: "mamaearth.in",
+    strategy: "network",
+    stripParams: [],
+  },
+  dominos: {
+    slug: "dominos",
+    name: "Domino's",
+    domains: ["dominos.co.in"],
+    shortDomains: [],
+    canonicalHost: "pizzaonline.dominos.co.in",
+    strategy: "network",
+    stripParams: [],
+  },
+  boat: {
+    slug: "boat",
+    name: "BoAt",
+    domains: ["boat-lifestyle.com"],
+    shortDomains: [],
+    canonicalHost: "www.boat-lifestyle.com",
+    strategy: "network",
+    stripParams: [],
+  },
+  puma: {
+    slug: "puma",
+    name: "Puma",
+    domains: ["puma.com"],
+    shortDomains: [],
+    canonicalHost: "in.puma.com",
+    strategy: "network",
+    stripParams: [],
+  },
+  makemytrip: {
+    slug: "makemytrip",
+    name: "MakeMyTrip",
+    domains: ["makemytrip.com"],
+    shortDomains: [],
+    canonicalHost: "www.makemytrip.com",
+    strategy: "network",
+    stripParams: [],
+  },
+  meesho: {
+    slug: "meesho",
+    name: "Meesho",
+    domains: ["meesho.com"],
+    shortDomains: [],
+    canonicalHost: "www.meesho.com",
     strategy: "network",
     stripParams: [],
   },
@@ -348,7 +418,12 @@ export function parseProductUrl(input: string): ParsedProductUrl | LinkError {
   }
 
   const match = matchStore(host);
-  if (!match) return err("UNSUPPORTED_STORE", "We don't support that store yet. Try Flipkart, Myntra or Ajio.");
+  if (!match) {
+    return err(
+      "UNSUPPORTED_STORE",
+      "Unsupported store domain. Try Amazon, Flipkart, Myntra, Ajio, Nykaa, Croma, Tata CLiQ, Samsung, BoAt, Puma, or another supported partner."
+    );
+  }
   if (match.short) return err("SHORT_LINK_UNRESOLVED", "Short link needs to be expanded first.");
 
   const { rule } = match;

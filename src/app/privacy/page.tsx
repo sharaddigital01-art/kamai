@@ -224,7 +224,7 @@ export default function PrivacyPolicyPage() {
               <span>support@kamaikaro.in</span>
             </a>
             <a
-              href="https://t.me/kamaikaro_bot"
+              href="https://t.me/kamaikaro01"
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center justify-center gap-2 rounded-xl bg-[#0088cc]/10 px-4 py-3 text-xs font-bold text-[#0088cc] ring-1 ring-[#0088cc]/25 hover:bg-[#0088cc]/20 transition"

@@ -21,7 +21,7 @@ describe("Web Login Authentication & Email OTP Flow", () => {
     expect(data.demoOtp).toBeDefined();
     expect(data.demoOtp).toMatch(/^\d{6}$/);
     expect(data.resendAfterSeconds).toBe(60);
-    expect(data.message).toContain("support@kamaikaro.in");
+    expect(data.message).toContain("verification code");
   });
 
   it("enforces rate-limit (429) on rapid resend of Email OTP", async () => {

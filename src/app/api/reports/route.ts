@@ -24,6 +24,57 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+function toLocalDate(date: Date | string, tzOffsetMinutes: number): Date {
+  return new Date(new Date(date).getTime() - tzOffsetMinutes * 60_000);
+}
+
+function getLocalDateKey(date: Date | string, tzOffsetMinutes: number): string {
+  return toLocalDate(date, tzOffsetMinutes).toISOString().slice(0, 10);
+}
+
+function getLocalHour(date: Date | string, tzOffsetMinutes: number): number {
+  return toLocalDate(date, tzOffsetMinutes).getUTCHours();
+}
+
+function buildRangeLabels(queryRange: string, now: Date, tzOffsetMinutes: number): string[] {
+  const localNow = toLocalDate(now, tzOffsetMinutes);
+  if (queryRange === "today") {
+    return ["12 AM", "4 AM", "8 AM", "12 PM", "4 PM", "8 PM", "Now"];
+  }
+  if (queryRange === "yesterday") {
+    return ["12 AM", "4 AM", "8 AM", "12 PM", "4 PM", "8 PM", "11:59 PM"];
+  }
+  if (queryRange === "30d") {
+    const daySteps = [29, 24, 19, 14, 9, 4, 0];
+    return daySteps.map((step) => {
+      if (step === 0) return "Today";
+      const d = new Date(localNow.getTime() - step * 86400000);
+      return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    });
+  }
+  if (queryRange === "all") {
+    const out: string[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const mDate = new Date(Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth() - i, 1));
+      out.push(
+        i === 0
+          ? "This Mo"
+          : mDate.toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" })
+      );
+    }
+    return out;
+  }
+  // Default 7d
+  const labels7d: string[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(localNow.getTime() - i * 86400000);
+    labels7d.push(
+      i === 0 ? "Today" : d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })
+    );
+  }
+  return labels7d;
+}
+
 async function handleReports(req: Request) {
   const reqUrl = new URL(req.url);
   const queryUserId = reqUrl.searchParams.get("userId");
@@ -38,9 +89,26 @@ async function handleReports(req: Request) {
     reqUrl.searchParams.get("start_date");
   const queryEndDate =
     reqUrl.searchParams.get("endDate") || reqUrl.searchParams.get("end_date");
+  const rawTz = reqUrl.searchParams.get("tzOffset");
+  const parsedTz = rawTz !== null && rawTz.trim() !== "" ? Number(rawTz) : -330; // Default IST (UTC+5:30)
+  const tzOffsetMinutes = Number.isFinite(parsedTz) ? Math.max(-840, Math.min(840, parsedTz)) : -330;
 
   // Determine date boundaries
   const now = new Date();
+  const localNow = toLocalDate(now, tzOffsetMinutes);
+  const localMidnightUtc = (daysAgo: number, endOfDay = false) => {
+    const baseMs = Date.UTC(
+      localNow.getUTCFullYear(),
+      localNow.getUTCMonth(),
+      localNow.getUTCDate() - daysAgo,
+      endOfDay ? 23 : 0,
+      endOfDay ? 59 : 0,
+      endOfDay ? 59 : 0,
+      endOfDay ? 999 : 0
+    );
+    return new Date(baseMs + tzOffsetMinutes * 60_000);
+  };
+
   let rangeStart: Date | null = null;
   let rangeEnd: Date | null = null;
 
@@ -53,56 +121,16 @@ async function handleReports(req: Request) {
     const e = queryEndDate ? new Date(queryEndDate) : now;
     rangeEnd = isNaN(e.getTime()) ? now : e;
   } else if (queryRange === "today") {
-    rangeStart = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-      0,
-      0,
-      0,
-      0
-    );
+    rangeStart = localMidnightUtc(0, false);
     rangeEnd = now;
   } else if (queryRange === "yesterday") {
-    rangeStart = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - 1,
-      0,
-      0,
-      0,
-      0
-    );
-    rangeEnd = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - 1,
-      23,
-      59,
-      59,
-      999
-    );
+    rangeStart = localMidnightUtc(1, false);
+    rangeEnd = localMidnightUtc(1, true);
   } else if (queryRange === "7d") {
-    rangeStart = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - 6,
-      0,
-      0,
-      0,
-      0
-    );
+    rangeStart = localMidnightUtc(6, false);
     rangeEnd = now;
   } else if (queryRange === "30d") {
-    rangeStart = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - 29,
-      0,
-      0,
-      0,
-      0
-    );
+    rangeStart = localMidnightUtc(29, false);
     rangeEnd = now;
   } else {
     rangeStart = null;
@@ -124,15 +152,7 @@ async function handleReports(req: Request) {
     }
   }
 
-  const emptyDailyStats = [
-    "Day 1",
-    "Day 2",
-    "Day 3",
-    "Day 4",
-    "Day 5",
-    "Day 6",
-    "Today",
-  ].map((label) => ({
+  const emptyDailyStats = buildRangeLabels(queryRange, now, tzOffsetMinutes).map((label) => ({
     date: "",
     label,
     clicks: 0,
@@ -383,7 +403,7 @@ async function handleReports(req: Request) {
                 }
               : {
                   createdAt: {
-                    gte: new Date(Date.now() - 30 * 86400000),
+                    gte: new Date(Date.now() - 210 * 86400000),
                   },
                 }),
           },
@@ -520,8 +540,9 @@ async function handleReports(req: Request) {
       periodProfitPaise =
         queryRange === "all" ? balances.lifetime : calculatedPeriodProfit;
 
-      // Construct graph daily/hourly stats tailored to requested period
-      if (queryRange === "today") {
+      // Construct graph daily/hourly/monthly stats tailored cleanly to requested period and user's local timezone
+      if (queryRange === "today" || queryRange === "yesterday") {
+        const isYesterday = queryRange === "yesterday";
         const hourBuckets = [
           { label: "12 AM", startHour: 0, endHour: 4 },
           { label: "4 AM", startHour: 4, endHour: 8 },
@@ -529,76 +550,17 @@ async function handleReports(req: Request) {
           { label: "12 PM", startHour: 12, endHour: 16 },
           { label: "4 PM", startHour: 16, endHour: 20 },
           { label: "8 PM", startHour: 20, endHour: 22 },
-          { label: "Now", startHour: 22, endHour: 24 },
+          { label: isYesterday ? "11:59 PM" : "Now", startHour: 22, endHour: 24 },
         ];
-        const todayDateStr = now.toISOString().slice(0, 10);
-
-        for (let bIdx = 0; bIdx < hourBuckets.length; bIdx++) {
-          const bucket = hourBuckets[bIdx]!;
-          const bClicks = recentClicks.filter((c) => {
-            const h = new Date(c.createdAt).getHours();
-            return h >= bucket.startHour && h < bucket.endHour;
-          }).length;
-
-          const seenBucketKeys = new Set<string>();
-          let bProfit = 0;
-          let bOrders = 0;
-
-          for (const r of filteredLedgerRows) {
-            const st = String(r.status || "").toLowerCase();
-            if (st === "rejected" || st === "cancelled" || st === "failed") continue;
-            const h = new Date(r.createdAt).getHours();
-            if (h >= bucket.startHour && h < bucket.endHour) {
-              const key = String(r.externalOrderId || r.id || "").trim();
-              if (key) seenBucketKeys.add(key);
-              bProfit += safePaise(r.userAmountPaise);
-              bOrders++;
-            }
-          }
-
-          for (const c of filteredConversions) {
-            const st = String(c.status || "").toLowerCase();
-            if (st === "rejected" || st === "cancelled" || st === "failed") continue;
-            const h = new Date(c.createdAt).getHours();
-            if (h >= bucket.startHour && h < bucket.endHour) {
-              const key = String(c.transactionId || c.id || "").trim();
-              if (!key || !seenBucketKeys.has(key)) {
-                if (key) seenBucketKeys.add(key);
-                bProfit += safeCommissionPaise(c.commission);
-                bOrders++;
-              }
-            }
-          }
-
-          dailyStats.push({
-            date: todayDateStr,
-            label: bucket.label,
-            clicks: bClicks,
-            profitPaise: bProfit,
-            orders: bOrders,
-          });
-        }
-      } else if (queryRange === "yesterday") {
-        const hourBuckets = [
-          { label: "12 AM", startHour: 0, endHour: 4 },
-          { label: "4 AM", startHour: 4, endHour: 8 },
-          { label: "8 AM", startHour: 8, endHour: 12 },
-          { label: "12 PM", startHour: 12, endHour: 16 },
-          { label: "4 PM", startHour: 16, endHour: 20 },
-          { label: "8 PM", startHour: 20, endHour: 22 },
-          { label: "11:59 PM", startHour: 22, endHour: 24 },
-        ];
-        const yDate = new Date(
-          now.getFullYear(),
-          now.getMonth(),
-          now.getDate() - 1
+        const targetDateStr = getLocalDateKey(
+          isYesterday ? new Date(now.getTime() - 86400000) : now,
+          tzOffsetMinutes
         );
-        const yDateStr = yDate.toISOString().slice(0, 10);
 
         for (let bIdx = 0; bIdx < hourBuckets.length; bIdx++) {
           const bucket = hourBuckets[bIdx]!;
           const bClicks = recentClicks.filter((c) => {
-            const h = new Date(c.createdAt).getHours();
+            const h = getLocalHour(c.createdAt, tzOffsetMinutes);
             return h >= bucket.startHour && h < bucket.endHour;
           }).length;
 
@@ -609,7 +571,7 @@ async function handleReports(req: Request) {
           for (const r of filteredLedgerRows) {
             const st = String(r.status || "").toLowerCase();
             if (st === "rejected" || st === "cancelled" || st === "failed") continue;
-            const h = new Date(r.createdAt).getHours();
+            const h = getLocalHour(r.createdAt, tzOffsetMinutes);
             if (h >= bucket.startHour && h < bucket.endHour) {
               const key = String(r.externalOrderId || r.id || "").trim();
               if (key) seenBucketKeys.add(key);
@@ -621,7 +583,7 @@ async function handleReports(req: Request) {
           for (const c of filteredConversions) {
             const st = String(c.status || "").toLowerCase();
             if (st === "rejected" || st === "cancelled" || st === "failed") continue;
-            const h = new Date(c.createdAt).getHours();
+            const h = getLocalHour(c.createdAt, tzOffsetMinutes);
             if (h >= bucket.startHour && h < bucket.endHour) {
               const key = String(c.transactionId || c.id || "").trim();
               if (!key || !seenBucketKeys.has(key)) {
@@ -633,7 +595,7 @@ async function handleReports(req: Request) {
           }
 
           dailyStats.push({
-            date: yDateStr,
+            date: targetDateStr,
             label: bucket.label,
             clicks: bClicks,
             profitPaise: bProfit,
@@ -641,45 +603,63 @@ async function handleReports(req: Request) {
           });
         }
       } else if (queryRange === "30d") {
-        const daySteps = [29, 24, 19, 14, 9, 4, 0];
-        for (let idx = 0; idx < daySteps.length; idx++) {
-          const step = daySteps[idx]!;
-          const d = new Date(
-            now.getFullYear(),
-            now.getMonth(),
-            now.getDate() - step
-          );
-          const dateStr = d.toISOString().slice(0, 10);
-          const dayLabel = step === 0 ? "Today" : `Day ${30 - step}`;
+        // Group all 30 days across 7 contiguous multi-day buckets ending Today so zero orders/clicks are skipped
+        const ranges = [
+          { startDaysAgo: 29, endDaysAgo: 25 },
+          { startDaysAgo: 24, endDaysAgo: 20 },
+          { startDaysAgo: 19, endDaysAgo: 15 },
+          { startDaysAgo: 14, endDaysAgo: 10 },
+          { startDaysAgo: 9, endDaysAgo: 5 },
+          { startDaysAgo: 4, endDaysAgo: 1 },
+          { startDaysAgo: 0, endDaysAgo: 0 },
+        ];
 
-          const dayClicks = recentClicks.filter(
-            (c) => c.createdAt.toISOString().slice(0, 10) === dateStr
-          ).length;
+        for (const span of ranges) {
+          const endLocal = new Date(localNow.getTime() - span.endDaysAgo * 86400000);
+          const dateStr = endLocal.toISOString().slice(0, 10);
+          const dayLabel =
+            span.endDaysAgo === 0
+              ? "Today"
+              : endLocal.toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                  timeZone: "UTC",
+                });
 
-          const seenDayKeys = new Set<string>();
-          let dayProfit = 0;
-          let dayOrders = 0;
+          const spanStartMs = localMidnightUtc(span.startDaysAgo, false).getTime();
+          const spanEndMs = localMidnightUtc(span.endDaysAgo, true).getTime();
+
+          const dayClicks = recentClicks.filter((c) => {
+            const t = new Date(c.createdAt).getTime();
+            return t >= spanStartMs && t <= spanEndMs;
+          }).length;
+
+          const seenSpanKeys = new Set<string>();
+          let spanProfit = 0;
+          let spanOrders = 0;
 
           for (const r of filteredLedgerRows) {
             const st = String(r.status || "").toLowerCase();
             if (st === "rejected" || st === "cancelled" || st === "failed") continue;
-            if (r.createdAt && new Date(r.createdAt).toISOString().slice(0, 10) === dateStr) {
+            const t = r.createdAt ? new Date(r.createdAt).getTime() : 0;
+            if (t >= spanStartMs && t <= spanEndMs) {
               const key = String(r.externalOrderId || r.id || "").trim();
-              if (key) seenDayKeys.add(key);
-              dayProfit += safePaise(r.userAmountPaise);
-              dayOrders++;
+              if (key) seenSpanKeys.add(key);
+              spanProfit += safePaise(r.userAmountPaise);
+              spanOrders++;
             }
           }
 
           for (const c of filteredConversions) {
             const st = String(c.status || "").toLowerCase();
             if (st === "rejected" || st === "cancelled" || st === "failed") continue;
-            if (c.createdAt && new Date(c.createdAt).toISOString().slice(0, 10) === dateStr) {
+            const t = c.createdAt ? new Date(c.createdAt).getTime() : 0;
+            if (t >= spanStartMs && t <= spanEndMs) {
               const key = String(c.transactionId || c.id || "").trim();
-              if (!key || !seenDayKeys.has(key)) {
-                if (key) seenDayKeys.add(key);
-                dayProfit += safeCommissionPaise(c.commission);
-                dayOrders++;
+              if (!key || !seenSpanKeys.has(key)) {
+                if (key) seenSpanKeys.add(key);
+                spanProfit += safeCommissionPaise(c.commission);
+                spanOrders++;
               }
             }
           }
@@ -688,26 +668,92 @@ async function handleReports(req: Request) {
             date: dateStr,
             label: dayLabel,
             clicks: dayClicks,
-            profitPaise: dayProfit,
-            orders: dayOrders,
+            profitPaise: spanProfit,
+            orders: spanOrders,
+          });
+        }
+      } else if (queryRange === "all") {
+        // All Time: 7 monthly buckets covering the past 6 months + current month
+        const labels = buildRangeLabels("all", now, tzOffsetMinutes);
+        for (let i = 6; i >= 0; i--) {
+          const monthStartLocal = Date.UTC(
+            localNow.getUTCFullYear(),
+            localNow.getUTCMonth() - i,
+            1,
+            0,
+            0,
+            0,
+            0
+          );
+          const monthEndLocal = Date.UTC(
+            localNow.getUTCFullYear(),
+            localNow.getUTCMonth() - i + 1,
+            0,
+            23,
+            59,
+            59,
+            999
+          );
+          const mStartMs = monthStartLocal + tzOffsetMinutes * 60_000;
+          const mEndMs = monthEndLocal + tzOffsetMinutes * 60_000;
+          const monthKey = new Date(monthStartLocal).toISOString().slice(0, 7);
+          const label = labels[6 - i] || monthKey;
+
+          const monthClicks = recentClicks.filter((c) => {
+            const t = new Date(c.createdAt).getTime();
+            return i === 6 ? t <= mEndMs : t >= mStartMs && t <= mEndMs;
+          }).length;
+
+          const seenMonthKeys = new Set<string>();
+          let monthProfit = 0;
+          let monthOrders = 0;
+
+          for (const r of filteredLedgerRows) {
+            const st = String(r.status || "").toLowerCase();
+            if (st === "rejected" || st === "cancelled" || st === "failed") continue;
+            const t = r.createdAt ? new Date(r.createdAt).getTime() : 0;
+            if (i === 6 ? t <= mEndMs : t >= mStartMs && t <= mEndMs) {
+              const key = String(r.externalOrderId || r.id || "").trim();
+              if (key) seenMonthKeys.add(key);
+              monthProfit += safePaise(r.userAmountPaise);
+              monthOrders++;
+            }
+          }
+
+          for (const c of filteredConversions) {
+            const st = String(c.status || "").toLowerCase();
+            if (st === "rejected" || st === "cancelled" || st === "failed") continue;
+            const t = c.createdAt ? new Date(c.createdAt).getTime() : 0;
+            if (i === 6 ? t <= mEndMs : t >= mStartMs && t <= mEndMs) {
+              const key = String(c.transactionId || c.id || "").trim();
+              if (!key || !seenMonthKeys.has(key)) {
+                if (key) seenMonthKeys.add(key);
+                monthProfit += safeCommissionPaise(c.commission);
+                monthOrders++;
+              }
+            }
+          }
+
+          dailyStats.push({
+            date: monthKey,
+            label,
+            clicks: monthClicks,
+            profitPaise: monthProfit,
+            orders: monthOrders,
           });
         }
       } else {
-        // "7d" and "all" (default 7 days)
+        // "7d" — 7 calendar days in user's local timezone ending Today
         for (let i = 6; i >= 0; i--) {
-          const d = new Date(
-            now.getFullYear(),
-            now.getMonth(),
-            now.getDate() - i
-          );
+          const d = new Date(localNow.getTime() - i * 86400000);
           const dateStr = d.toISOString().slice(0, 10);
           const dayLabel =
             i === 0
               ? "Today"
-              : d.toLocaleDateString("en-US", { weekday: "short" });
+              : d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
 
           const dayClicks = recentClicks.filter(
-            (c) => c.createdAt.toISOString().slice(0, 10) === dateStr
+            (c) => getLocalDateKey(c.createdAt, tzOffsetMinutes) === dateStr
           ).length;
 
           const seenDayKeys = new Set<string>();
@@ -717,7 +763,7 @@ async function handleReports(req: Request) {
           for (const r of filteredLedgerRows) {
             const st = String(r.status || "").toLowerCase();
             if (st === "rejected" || st === "cancelled" || st === "failed") continue;
-            if (r.createdAt && new Date(r.createdAt).toISOString().slice(0, 10) === dateStr) {
+            if (r.createdAt && getLocalDateKey(r.createdAt, tzOffsetMinutes) === dateStr) {
               const key = String(r.externalOrderId || r.id || "").trim();
               if (key) seenDayKeys.add(key);
               dayProfitPaise += safePaise(r.userAmountPaise);
@@ -728,7 +774,7 @@ async function handleReports(req: Request) {
           for (const c of filteredConversions) {
             const st = String(c.status || "").toLowerCase();
             if (st === "rejected" || st === "cancelled" || st === "failed") continue;
-            if (c.createdAt && new Date(c.createdAt).toISOString().slice(0, 10) === dateStr) {
+            if (c.createdAt && getLocalDateKey(c.createdAt, tzOffsetMinutes) === dateStr) {
               const key = String(c.transactionId || c.id || "").trim();
               if (!key || !seenDayKeys.has(key)) {
                 if (key) seenDayKeys.add(key);
@@ -834,14 +880,7 @@ async function handleReports(req: Request) {
     periodProfitPaise =
       queryRange === "all" ? balances.lifetime : (fallbackProfit ?? 0);
 
-    const labels =
-      queryRange === "today"
-        ? ["12 AM", "4 AM", "8 AM", "12 PM", "4 PM", "8 PM", "Now"]
-        : queryRange === "yesterday"
-        ? ["12 AM", "4 AM", "8 AM", "12 PM", "4 PM", "8 PM", "11:59 PM"]
-        : queryRange === "30d"
-        ? ["Day 1", "Day 5", "Day 10", "Day 15", "Day 20", "Day 25", "Today"]
-        : ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5", "Day 6", "Today"];
+    const labels = buildRangeLabels(queryRange, now, tzOffsetMinutes);
 
     for (let i = 0; i < labels.length; i++) {
       dailyStats.push({

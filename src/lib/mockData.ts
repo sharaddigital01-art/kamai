@@ -197,7 +197,7 @@ const rawDeals = [
     price: 1899,
     mrp: 5999,
     url: "https://www.myntra.com/adidas-shoes",
-    imageUrl: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600&auto=format&fit=crop&q=80",
+    imageUrl: "https://images.unsplash.com/photo-1608231387042-66d1773070a5?w=600&auto=format&fit=crop&q=80",
     tags: ["shoes", "adidas", "sneakers"],
     featured: true,
     clickCount: 95,
@@ -225,7 +225,7 @@ const rawDeals = [
     price: 499,
     mrp: 1500,
     url: "https://www.flipkart.com/search?q=axis+bank+credit+card",
-    imageUrl: "https://images.unsplash.com/photo-1559526324-4b87b5e36e44?w=600&auto=format&fit=crop&q=80",
+    imageUrl: "https://images.unsplash.com/photo-1563013544-824ae1b704d3?w=600&auto=format&fit=crop&q=80",
     tags: ["creditcard", "finance", "exclusive"],
     featured: true,
     clickCount: 150,
@@ -295,7 +295,7 @@ const rawDeals = [
     price: 699,
     mrp: 2397,
     url: "https://www.myntra.com/men-tshirts",
-    imageUrl: "https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=600&auto=format&fit=crop&q=80",
+    imageUrl: "https://images.unsplash.com/photo-1581655353564-df123a1eb820?w=600&auto=format&fit=crop&q=80",
     tags: ["menswear", "fashion"],
     featured: true,
     clickCount: 0,
@@ -323,7 +323,7 @@ const rawDeals = [
     price: 1499,
     mrp: 3999,
     url: "https://www.myntra.com/sneakers",
-    imageUrl: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600&auto=format&fit=crop&q=80",
+    imageUrl: "https://images.unsplash.com/photo-1608231387042-66d1773070a5?w=600&auto=format&fit=crop&q=80",
     tags: ["shoes", "footwear"],
     featured: false,
     clickCount: 0,
@@ -769,6 +769,7 @@ export const DEMO_USER: User = {
   phone: "+919876543210",
   name: "Demo Partner",
   role: "USER",
+  isSuspended: false,
   referralCode: "KAMAIDEMO",
   subIdPrefix: "DEMO12",
   referredById: null,
@@ -1421,6 +1422,7 @@ export const MOCK_PAYOUT: {
   method: PayoutMethod;
   upiId: string | null;
   accountHolder: string | null;
+  bankName: string | null;
   accountNumberEnc: string | null;
   accountLast4: string | null;
   ifsc: string | null;
@@ -1432,6 +1434,7 @@ export const MOCK_PAYOUT: {
   method: "UPI" as PayoutMethod,
   upiId: "demo@upi",
   accountHolder: "Demo Partner",
+  bankName: null,
   accountNumberEnc: null,
   accountLast4: null,
   ifsc: null,

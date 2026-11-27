@@ -90,8 +90,8 @@ function SignupForm() {
       return;
     }
 
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
       return;
     }
 
@@ -323,7 +323,7 @@ function SignupForm() {
           <p className="mt-1 text-xs text-emerald-100">
             {step === 1
               ? "Register to start generating affiliate profit links"
-              : `6-digit verification code sent to ${email} via support@kamaikaro.in`}
+              : `6-digit verification code sent to ${email}`}
           </p>
 
           {/* Stepper Indicator */}
@@ -398,7 +398,7 @@ function SignupForm() {
                   />
                 </div>
                 <p className="mt-1 text-[11px] text-ink-soft">
-                  Verification OTP will be delivered directly to your inbox via <span className="font-semibold text-[#169443]">support@kamaikaro.in</span>.
+                  We&apos;ll send a 6-digit verification code to your email.
                 </p>
               </div>
 
@@ -411,9 +411,9 @@ function SignupForm() {
                   <input
                     type={showPassword ? "text" : "password"}
                     required
-                    minLength={6}
+                    minLength={8}
                     autoComplete="new-password"
-                    placeholder="At least 6 characters"
+                    placeholder="At least 8 characters"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full rounded-2xl bg-[#F4F6F5] py-3 pl-10 pr-11 text-sm text-ink placeholder:text-ink-soft/60 outline-none ring-1 ring-transparent focus:bg-white focus:ring-2 focus:ring-[#169443] transition"

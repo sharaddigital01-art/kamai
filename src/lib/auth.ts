@@ -19,7 +19,11 @@ export const AUTH_COOKIE = "kamai_auth_user";
 export { signAuthPayload, verifyAuthPayload };
 
 export function getAdminEmails(): string[] {
-  const envEmails = process.env.ADMIN_EMAILS || "admin@earnkaro.com,admin@earnkaro.local,admin@gmail.com";
+  const defaultAdminEmails =
+    process.env.NODE_ENV === "production"
+      ? "support@kamaikaro.in,admin@kamaikaro.in"
+      : "support@kamaikaro.in,admin@kamaikaro.in,admin@earnkaro.com,admin@earnkaro.local";
+  const envEmails = process.env.ADMIN_EMAILS || defaultAdminEmails;
   return envEmails
     .toLowerCase()
     .split(",")
@@ -155,6 +159,7 @@ export async function getOrCreateProfile(auth: {
           phone: null,
           name: existingMock.name,
           role: isAdmin ? "ADMIN" : existingMock.role,
+          isSuspended: false,
           referralCode: existingMock.referralCode,
           subIdPrefix: existingMock.subIdPrefix,
           referredById: null,
@@ -178,6 +183,7 @@ export async function getOrCreateProfile(auth: {
       phone: null,
       name: newMock.name,
       role: newMock.role,
+      isSuspended: false,
       referralCode: newMock.referralCode,
       subIdPrefix: newMock.subIdPrefix,
       referredById: null,

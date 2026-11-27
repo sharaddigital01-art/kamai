@@ -9,8 +9,8 @@ import {
   findMockUserByEmail,
   createMockUser,
 } from "@/lib/mockData";
-import { AUTH_COOKIE, isAdminEmail } from "@/lib/auth";
-import { verifyUnifiedOtp } from "@/lib/otp";
+import { AUTH_COOKIE, isAdminEmail, signAuthPayload } from "@/lib/auth";
+import { verifyUnifiedOtpAsync } from "@/lib/otp";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/mockData";
@@ -59,7 +59,7 @@ export async function POST(req: Request) {
     }
 
     // Verify against Unified Brevo OTP store
-    const verification = verifyUnifiedOtp({
+    const verification = await verifyUnifiedOtpAsync({
       email: cleanEmail,
       otp: cleanInputOtp,
       cookieToken,
@@ -199,8 +199,10 @@ export async function POST(req: Request) {
           createdAt: user.createdAt || new Date().toISOString(),
         };
 
-        cookieStore.set(AUTH_COOKIE, encodeURIComponent(JSON.stringify(sessionPayload)), {
-          httpOnly: false,
+        const token = await signAuthPayload(sessionPayload);
+        cookieStore.set(AUTH_COOKIE, token, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
           sameSite: "lax",
           path: "/",
           maxAge: 60 * 60 * 24 * 7,

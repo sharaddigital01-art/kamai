@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getApiUser } from "@/lib/auth";
 import { LedgerError, requestWithdrawal } from "@/lib/ledger";
-import { rateLimit } from "@/lib/rateLimit";
+import { rateLimitAsync } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
 
@@ -16,7 +16,7 @@ const STATUS: Record<LedgerError["code"], number> = {
 export async function POST() {
   const user = await getApiUser();
   if (!user) return NextResponse.json({ error: { code: "UNAUTHENTICATED", message: "Log in first." } }, { status: 401 });
-  if (!rateLimit(`wd:${user.id}`, 5, 60_000).ok) return NextResponse.json({ error: { code: "RATE_LIMITED", message: "Slow down." } }, { status: 429 });
+  if (!(await rateLimitAsync(`wd:${user.id}`, 5, 60_000)).ok) return NextResponse.json({ error: { code: "RATE_LIMITED", message: "Slow down." } }, { status: 429 });
 
   try {
     const w = await requestWithdrawal(user.id);

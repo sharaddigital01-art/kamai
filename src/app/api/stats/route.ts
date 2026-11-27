@@ -220,10 +220,29 @@ export async function GET(req: Request) {
         createdAt: r.createdAt,
       }));
 
+      const seenLifetimeKeys = new Set<string>();
       for (const row of userRows) {
+        const key = String(row.externalOrderId || row.id || "").trim();
+        if (key) seenLifetimeKeys.add(key);
+
         if (row.status === "PENDING") balances.pending += row.userAmountPaise;
         else if (row.status === "CONFIRMED") balances.available += row.userAmountPaise;
         else if (row.status === "PAID") balances.paid += row.userAmountPaise;
+      }
+
+      for (const c of userConversions) {
+        const key = String(c.transactionId || c.id || "").trim();
+        if (key && seenLifetimeKeys.has(key)) continue;
+
+        const st = String(c.status || "").toLowerCase();
+        const userCutPaise = Math.round(Number(c.commission || 0) * 70);
+        if (st === "paid" || st === "confirmed" || st === "approved") {
+          if (key) seenLifetimeKeys.add(key);
+          balances.available += userCutPaise;
+        } else if (st === "pending" || st === "open") {
+          if (key) seenLifetimeKeys.add(key);
+          balances.pending += userCutPaise;
+        }
       }
 
       const inWithdrawal = locked._sum.amountPaise ?? 0;
@@ -237,7 +256,7 @@ export async function GET(req: Request) {
         amountPaise: w.amountPaise,
         status: w.status,
         method: w.method,
-        upiId: (w.payoutSnapshot as any)?.upiId || "UPI",
+        upiId: (w.payoutSnapshot as any)?.upiId || ((w.payoutSnapshot as any)?.accountLast4 ? `Bank ••••${(w.payoutSnapshot as any).accountLast4}` : "Payout"),
         requestedAt: w.requestedAt,
       }));
 
@@ -257,26 +276,27 @@ export async function GET(req: Request) {
         createdAt: c.createdAt,
       }));
 
-      const approvedConversions = userConversions.filter(
-        (c) => c.status === "PAID" || c.status === "CONFIRMED" || c.status === "confirmed"
-      );
-      const approvedCommissionPaise = approvedConversions.reduce(
-        (acc, c) => acc + Math.round(c.commission * 100),
-        0
-      );
-
-      if (approvedCommissionPaise > 0) {
-        balances.lifetime = Math.max(balances.lifetime, approvedCommissionPaise);
-        balances.available = Math.max(
-          0,
-          balances.lifetime - balances.pending - balances.inWithdrawal - balances.paid
-        );
+      const seenTxns = new Set<string>();
+      let validTxnsCount = 0;
+      for (const r of userRows) {
+        const st = String(r.status || "").toLowerCase();
+        if (st !== "rejected" && st !== "cancelled" && st !== "failed") {
+          const key = String(r.externalOrderId || r.id || "").trim();
+          if (key) seenTxns.add(key);
+          validTxnsCount++;
+        }
       }
-
-      totalTxns = Math.max(
-        userConversions.length,
-        userRows.filter((r) => r.status === "CONFIRMED" || r.status === "PAID").length
-      );
+      for (const c of userConversions) {
+        const st = String(c.status || "").toLowerCase();
+        if (st !== "rejected" && st !== "cancelled" && st !== "failed") {
+          const key = String(c.transactionId || c.id || "").trim();
+          if (!key || !seenTxns.has(key)) {
+            if (key) seenTxns.add(key);
+            validTxnsCount++;
+          }
+        }
+      }
+      totalTxns = validTxnsCount;
 
       for (let i = 6; i >= 0; i--) {
         const d = new Date();
@@ -288,15 +308,33 @@ export async function GET(req: Request) {
           (c) => c.createdAt.toISOString().slice(0, 10) === dateStr
         ).length;
 
+        const dayLedgerRows = userRows.filter(
+          (r) =>
+            r.createdAt.toISOString().slice(0, 10) === dateStr &&
+            !["rejected", "cancelled", "failed"].includes(String(r.status || "").toLowerCase())
+        );
         const dayConversions = userConversions.filter(
-          (c) => c.createdAt.toISOString().slice(0, 10) === dateStr
+          (c) =>
+            c.createdAt.toISOString().slice(0, 10) === dateStr &&
+            !["rejected", "cancelled", "failed"].includes(String(c.status || "").toLowerCase())
         );
 
-        const dayProfitPaise = dayConversions
-          .filter((c) => c.status === "PAID" || c.status === "CONFIRMED" || c.status === "confirmed")
-          .reduce((sum, c) => sum + Math.round(c.commission * 100), 0);
-
-        const dayOrders = dayConversions.length;
+        const daySeen = new Set<string>();
+        let dayProfitPaise = 0;
+        let dayOrders = 0;
+        for (const r of dayLedgerRows) {
+          const key = String(r.externalOrderId || r.id || "").trim();
+          if (key) daySeen.add(key);
+          dayProfitPaise += r.userAmountPaise;
+          dayOrders++;
+        }
+        for (const c of dayConversions) {
+          const key = String(c.transactionId || c.id || "").trim();
+          if (key && daySeen.has(key)) continue;
+          if (key) daySeen.add(key);
+          dayProfitPaise += Math.round(Number(c.commission || 0) * 70);
+          dayOrders++;
+        }
 
         dailyStats.push({
           date: dateStr,
@@ -305,18 +343,6 @@ export async function GET(req: Request) {
           profitPaise: dayProfitPaise,
           orders: dayOrders,
         });
-      }
-
-      // If no day-bucketed click timestamps exist but totalClicks > 0, show total on Today
-      const todayStat = dailyStats[dailyStats.length - 1];
-      if (todayStat) {
-        if (dailyStats.every((d) => d.clicks === 0) && totalClicks > 0) {
-          todayStat.clicks = totalClicks;
-        }
-        if (dailyStats.every((d) => d.profitPaise === 0) && balances.lifetime > 0) {
-          todayStat.profitPaise = balances.lifetime;
-          todayStat.orders = totalTxns;
-        }
       }
     } catch (e) {
       console.warn("Error calculating user database stats:", e);

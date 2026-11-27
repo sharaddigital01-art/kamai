@@ -140,49 +140,14 @@ export default function ReportsPage() {
     orders: number;
   } | null>(null);
 
-  // Instant synchronous state from memory / SWR cache (<100ms / 0ms)
-  const initialCache = getCachedReportsData(period);
-  const cachedUser = getCachedUser();
-
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(() => {
-    if (authIsAuthenticated !== undefined) return authIsAuthenticated;
-    if (initialCache?.authenticated !== undefined) return initialCache.authenticated;
-    if (cachedUser) return cachedUser.authenticated;
-    return null;
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
 
   const [currentUser, setCurrentUser] = useState<{
     id: string;
     name?: string | null;
     email?: string | null;
     subId?: string | null;
-  } | null>(() => {
-    if (authUser) {
-      return {
-        id: authUser.id,
-        name: authUser.name,
-        email: authUser.email,
-        subId: authUser.subIdPrefix || null,
-      };
-    }
-    if (initialCache?.user) {
-      return {
-        id: initialCache.user.id,
-        name: initialCache.user.name,
-        email: initialCache.user.email,
-        subId: initialCache.activeSubId || initialCache.user.subIdPrefix || null,
-      };
-    }
-    if (cachedUser?.user) {
-      return {
-        id: cachedUser.user.id,
-        name: cachedUser.user.name,
-        email: cachedUser.user.email,
-        subId: cachedUser.user.subIdPrefix || null,
-      };
-    }
-    return null;
-  });
+  } | null>(null);
 
   // Keep synced with root AuthContext
   useEffect(() => {
@@ -199,45 +164,31 @@ export default function ReportsPage() {
     }
   }, [authIsAuthenticated, authUser]);
 
-  const [balances, setBalances] = useState(() => {
-    return (
-      initialCache?.balances || {
-        pending: 0,
-        available: 0,
-        inWithdrawal: 0,
-        paid: 0,
-        lifetime: 0,
-      }
-    );
+  const [balances, setBalances] = useState({
+    pending: 0,
+    available: 0,
+    inWithdrawal: 0,
+    paid: 0,
+    lifetime: 0,
   });
 
-  const [stats, setStats] = useState<StatsData>(() => {
-    return (
-      initialCache?.stats || {
-        totalProfitPaise: 0,
-        allTimeProfitPaise: 0,
-        availablePaise: 0,
-        pendingPaise: 0,
-        paidPaise: 0,
-        inWithdrawalPaise: 0,
-        totalClicks: 0,
-        totalTransactions: 0,
-        convRate: "0.0%",
-      }
-    );
+  const [stats, setStats] = useState<StatsData>({
+    totalProfitPaise: 0,
+    allTimeProfitPaise: 0,
+    availablePaise: 0,
+    pendingPaise: 0,
+    paidPaise: 0,
+    inWithdrawalPaise: 0,
+    totalClicks: 0,
+    totalTransactions: 0,
+    convRate: "0.0%",
   });
 
-  const [dailyStats, setDailyStats] = useState<DailyStat[]>(() => {
-    return Array.isArray(initialCache?.dailyStats) ? initialCache.dailyStats : [];
-  });
+  const [dailyStats, setDailyStats] = useState<DailyStat[]>([]);
 
-  const [ledger, setLedger] = useState<any[]>(() => {
-    return Array.isArray(initialCache?.ledger) ? initialCache.ledger : [];
-  });
+  const [ledger, setLedger] = useState<any[]>([]);
 
-  const [conversions, setConversions] = useState<any[]>(() => {
-    return Array.isArray(initialCache?.conversions) ? initialCache.conversions : [];
-  });
+  const [conversions, setConversions] = useState<any[]>([]);
 
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
@@ -253,11 +204,12 @@ export default function ReportsPage() {
       if (forceBypass) {
         params.set("_t", String(timestamp));
       }
-      const targetUserId = userOverride?.id || currentUser?.id;
-      const targetSubId = userOverride?.subId || currentUser?.subId;
+      const targetUserId = userOverride?.id || currentUser?.id || authUser?.id;
+      const targetSubId = userOverride?.subId || currentUser?.subId || authUser?.subIdPrefix;
       if (targetUserId) params.set("userId", targetUserId);
       if (targetSubId) params.set("subid", targetSubId);
       params.set("range", targetPeriod);
+      params.set("tzOffset", String(new Date().getTimezoneOffset()));
 
       const bounds = getDateBoundaries(targetPeriod);
       if (bounds.startDate) params.set("startDate", bounds.startDate);
@@ -288,7 +240,7 @@ export default function ReportsPage() {
         if (data.stats) setStats(data.stats);
         if (Array.isArray(data.ledger)) setLedger(data.ledger);
         if (Array.isArray(data.conversions)) setConversions(data.conversions);
-        if (Array.isArray(data.dailyStats) && data.dailyStats.length > 0) {
+        if (Array.isArray(data.dailyStats)) {
           setDailyStats(data.dailyStats);
         }
       };
@@ -312,7 +264,7 @@ export default function ReportsPage() {
           maxAgeMs: 60 * 1000,
           onBackgroundUpdate: (fresh) => {
             if (fresh) {
-              setCachedReportsData(fresh, targetPeriod);
+              setCachedReportsData(fresh, `${targetUserId || "self"}_${targetPeriod}`);
               applyData(fresh, targetPeriod);
             }
           },
@@ -320,13 +272,11 @@ export default function ReportsPage() {
       );
 
       if (data) {
-        setCachedReportsData(data, targetPeriod);
+        setCachedReportsData(data, `${targetUserId || "self"}_${targetPeriod}`);
         applyData(data, targetPeriod);
       }
     } catch {
-      if (!initialCache) {
-        setIsAuthenticated(false);
-      }
+      setIsAuthenticated((prev) => (prev === null ? false : prev));
     }
   }
 
@@ -349,6 +299,7 @@ export default function ReportsPage() {
       const res = await fetch(`/api/sync/cuelinks?${params.toString()}`, {
         method: "POST",
         cache: "no-store",
+        signal: AbortSignal.timeout(12000),
         headers: {
           "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0",
           Pragma: "no-cache",
@@ -362,29 +313,28 @@ export default function ReportsPage() {
       } else {
         setSyncMessage("Live sync complete.");
       }
-      // Force immediate database re-read strictly for the active tab's period
-      await loadData(true, undefined, activeP);
     } catch (err) {
       console.warn("Error refreshing live Cuelinks data:", err);
       setSyncMessage("Refreshed local stats.");
-      await loadData(true, undefined, activeP);
     } finally {
+      // Reset button loading state immediately once sync resolves, then reload period report
       setSyncing(false);
       setTimeout(() => setSyncMessage(null), 4000);
     }
+
+    await loadData(true, undefined, activeP);
   }
 
-  // Dynamic chart data based on live clicks/orders
-  const baseClicks = stats.totalClicks;
-  const baseOrders = stats.totalTransactions;
-
+  // Dynamic chart labels & data based on active period
   const defaultLabels =
     period === "today"
       ? ["12 AM", "4 AM", "8 AM", "12 PM", "4 PM", "8 PM", "Now"]
       : period === "yesterday"
       ? ["12 AM", "4 AM", "8 AM", "12 PM", "4 PM", "8 PM", "11:59 PM"]
       : period === "30d"
-      ? ["Day 1", "Day 5", "Day 10", "Day 15", "Day 20", "Day 25", "Today"]
+      ? ["Wk 1", "Wk 2", "Wk 3", "Wk 4", "Wk 5", "Recent", "Today"]
+      : period === "all"
+      ? ["6m ago", "5m ago", "4m ago", "3m ago", "2m ago", "1m ago", "This Mo"]
       : ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5", "Day 6", "Today"];
 
   const labels =
@@ -392,29 +342,29 @@ export default function ReportsPage() {
 
   const points =
     dailyStats.length > 0
-      ? dailyStats.map((d) => d.clicks)
+      ? dailyStats.map((d) => (Number.isFinite(Number(d.clicks)) ? Number(d.clicks) : 0))
       : Array(labels.length).fill(0);
 
-  // SVG coordinates
+  // SVG coordinates (consistent linear Y-scale inside chart bounds so circles always sit exactly on the path)
   const width = 360;
   const height = 140;
   const padding = 20;
+  const plotBottom = height - padding;
+  const plotHeight = height - padding * 2;
 
   const minVal = 0;
-  const maxVal = Math.max(10, ...points);
+  const rawMax = Math.max(4, ...points);
+  const scaledMax = Math.max(1, rawMax / zoomLevel);
 
   const coords = points.map((val, idx) => {
     const x =
       padding + (idx / Math.max(1, points.length - 1)) * (width - padding * 2);
-    const range = maxVal - minVal || 1;
-    const y =
-      height -
-      padding -
-      ((val - minVal) / range) * (height - padding * 2) * zoomLevel;
+    const ratio = Math.min(1, Math.max(0, (val - minVal) / (scaledMax - minVal || 1)));
+    const y = plotBottom - ratio * plotHeight;
     const daily = dailyStats[idx];
     return {
       x,
-      y: Math.max(padding, Math.min(height - padding, y)),
+      y,
       val,
       label: labels[idx] || "",
       profitPaise: daily?.profitPaise || 0,
@@ -426,9 +376,10 @@ export default function ReportsPage() {
     return idx === 0 ? `M ${c.x} ${c.y}` : `${acc} L ${c.x} ${c.y}`;
   }, "");
 
-  const fillD = `${pathD} L ${coords[coords.length - 1]?.x ?? width} ${height} L ${
-    coords[0]?.x ?? 0
-  } ${height} Z`;
+  const fillD =
+    coords.length > 0
+      ? `${pathD} L ${coords[coords.length - 1]!.x} ${plotBottom} L ${coords[0]!.x} ${plotBottom} Z`
+      : "";
 
   // Filter ledger and conversions strictly by active tab's timestamp window
   const { start: tabStart, end: tabEnd } = getTabDateBounds(period);
@@ -829,12 +780,15 @@ export default function ReportsPage() {
                   setPeriod(p);
                   periodRef.current = p;
                   setActiveTooltip(null);
-                  const pCache = getCachedReportsData(p);
+                  const uid = currentUser?.id || authUser?.id || "self";
+                  const pCache = getCachedReportsData(`${uid}_${p}`);
                   if (pCache?.stats) {
                     setStats(pCache.stats);
                     if (Array.isArray(pCache.ledger)) setLedger(pCache.ledger);
                     if (Array.isArray(pCache.conversions)) setConversions(pCache.conversions);
                     if (Array.isArray(pCache.dailyStats)) setDailyStats(pCache.dailyStats);
+                  } else {
+                    setDailyStats([]);
                   }
                   loadData(false, undefined, p);
                 }}
@@ -943,17 +897,17 @@ export default function ReportsPage() {
               strokeLinejoin="round"
             />
 
-            {/* Data Circles */}
+            {/* Data Circles (pinned identically to vertex coords; no async geometry transition) */}
             {coords.map((c, idx) => (
               <circle
-                key={idx}
+                key={`${period}-${idx}`}
                 cx={c.x}
                 cy={c.y}
                 r="3.5"
                 fill="#ffffff"
                 stroke="#134024"
                 strokeWidth="2"
-                className="cursor-pointer hover:r-5 transition-all"
+                className="cursor-pointer transition-opacity hover:opacity-80"
                 onMouseEnter={() => setActiveTooltip(c)}
                 onClick={() => setActiveTooltip(c)}
               />
@@ -963,7 +917,7 @@ export default function ReportsPage() {
           {/* Tooltip Overlay */}
           {activeTooltip && (
             <div
-              className="absolute -top-7 rounded-lg bg-ink px-2.5 py-1 text-[10px] font-bold text-white shadow-md transition-all -translate-x-1/2 whitespace-nowrap"
+              className="absolute -top-7 rounded-lg bg-ink px-2.5 py-1 text-[10px] font-bold text-white shadow-md transition-opacity -translate-x-1/2 whitespace-nowrap"
               style={{ left: `${(activeTooltip.x / width) * 100}%` }}
             >
               {activeTooltip.label}: {activeTooltip.val} clicks
@@ -980,8 +934,8 @@ export default function ReportsPage() {
 
           {/* Labels along bottom */}
           <div className="mt-2 flex justify-between px-2 text-[10px] text-ink-faint">
-            {labels.map((l) => (
-              <span key={l}>{l}</span>
+            {labels.map((l, idx) => (
+              <span key={`${period}-${idx}-${l}`}>{l}</span>
             ))}
           </div>
         </div>

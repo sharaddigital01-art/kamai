@@ -69,26 +69,21 @@ function TelegramSkeleton() {
 }
 
 export default function TelegramBotPage() {
-  const cachedUser = typeof window !== "undefined" ? getCachedUser() : null;
-  const cachedTg = typeof window !== "undefined" ? getCachedTelegramConfig() : null;
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [user, setUser] = useState<UserProfile | null>(null);
 
-  const [authLoading, setAuthLoading] = useState<boolean>(!cachedUser && !cachedTg);
-  const [user, setUser] = useState<UserProfile | null>((cachedUser?.user as any) || null);
-
-  const [connected, setConnected] = useState<boolean>(cachedTg?.connected ?? false);
-  const [config, setConfig] = useState<TelegramConfig>(
-    cachedTg?.config ?? {
-      telegramUserId: null,
-      telegramUsername: null,
-      sessionString: null,
-      targetChannelId: "",
-      targetChannelName: "",
-      amazonTag: "",
-      targetChannels: [],
-      sourceChannels: [],
-      isActive: true,
-    }
-  );
+  const [connected, setConnected] = useState<boolean>(false);
+  const [config, setConfig] = useState<TelegramConfig>({
+    telegramUserId: null,
+    telegramUsername: null,
+    sessionString: null,
+    targetChannelId: "",
+    targetChannelName: "",
+    amazonTag: "",
+    targetChannels: [],
+    sourceChannels: [],
+    isActive: true,
+  });
 
   const [presetChannels, setPresetChannels] = useState<string[]>([
     "@lootdealsindia",
@@ -104,22 +99,24 @@ export default function TelegramBotPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [copiedCurl, setCopiedCurl] = useState(false);
 
   const botUsername = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "kamaikaro_bot";
 
   function applyTelegramConfig(cfgData: any) {
     if (!cfgData) return;
 
+    const sourceObj = cfgData.config && typeof cfgData.config === "object" ? cfgData.config : cfgData;
+
     // Strictly check if a valid Telegram session or telegram user ID exists
     const isUserConnected = Boolean(
-      (cfgData.sessionString && String(cfgData.sessionString).trim() !== "") ||
-      (cfgData.telegramUserId && String(cfgData.telegramUserId).trim() !== "")
+      (sourceObj.sessionString && String(sourceObj.sessionString).trim() !== "") ||
+      (sourceObj.telegramUserId && String(sourceObj.telegramUserId).trim() !== "") ||
+      cfgData.connected
     );
     setConnected(isUserConnected);
 
     // Format source channels cleanly (supports both strings and JSON objects from Telegram dialogs)
-    let rawSource = cfgData.sourceChannels || [];
+    let rawSource = sourceObj.sourceChannels || [];
     if (!Array.isArray(rawSource)) rawSource = [];
     const formattedSource = rawSource
       .map((c: any) => {
@@ -133,31 +130,31 @@ export default function TelegramBotPage() {
       .filter(Boolean);
 
     // Extract target channel if stored in targetChannels or direct fields
-    let targetId = cfgData.targetChannelId || "";
-    let targetName = cfgData.targetChannelName || "";
-    if (!targetId && Array.isArray(cfgData.targetChannels) && cfgData.targetChannels.length > 0) {
-      const firstTgt = cfgData.targetChannels[0];
+    let targetId = sourceObj.targetChannelId || "";
+    let targetName = sourceObj.targetChannelName || "";
+    if (!targetId && Array.isArray(sourceObj.targetChannels) && sourceObj.targetChannels.length > 0) {
+      const firstTgt = sourceObj.targetChannels[0];
       if (typeof firstTgt === "string") {
         targetId = firstTgt;
-        targetName = firstTgt;
+        targetName = targetName || firstTgt;
       } else if (firstTgt && typeof firstTgt === "object") {
         targetId = firstTgt.username
-          ? `@${firstTgt.username.replace(/^@/, "")}`
-          : String(firstTgt.id || "");
-        targetName = firstTgt.title || targetId;
+          ? `@${String(firstTgt.username).replace(/^@/, "")}`
+          : String(firstTgt.channelId || firstTgt.chatId || firstTgt.id || "");
+        targetName = targetName || firstTgt.title || firstTgt.name || targetId;
       }
     }
 
     const newConfig: TelegramConfig = {
-      telegramUserId: cfgData.telegramUserId || null,
-      telegramUsername: cfgData.telegramUsername || null,
-      sessionString: cfgData.sessionString || null,
+      telegramUserId: sourceObj.telegramUserId || null,
+      telegramUsername: sourceObj.telegramUsername || null,
+      sessionString: sourceObj.sessionString || null,
       targetChannelId: targetId,
       targetChannelName: targetName,
-      amazonTag: cfgData.amazonTag || "",
-      targetChannels: cfgData.targetChannels || [],
+      amazonTag: sourceObj.amazonTag || "",
+      targetChannels: Array.isArray(sourceObj.targetChannels) ? sourceObj.targetChannels : [],
       sourceChannels: formattedSource,
-      isActive: cfgData.isActive !== undefined ? cfgData.isActive : true,
+      isActive: sourceObj.isActive !== undefined ? sourceObj.isActive : true,
     };
 
     setConfig(newConfig);
@@ -432,8 +429,6 @@ export default function TelegramBotPage() {
     );
   }
 
-  const sampleCurl = `curl -X GET "${typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"}/api/telegram/user-config?telegramId=${config.telegramUserId || "TELEGRAM_USER_ID"}"`;
-
   return (
     <div className="space-y-6 pt-2 pb-20 max-w-xl mx-auto px-3 sm:px-4">
       {/* Top Banner Header */}
@@ -610,18 +605,18 @@ export default function TelegramBotPage() {
                         {config.sourceChannels.length} Source Channels
                       </span>
                       <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-ink-soft ring-1 ring-black/5">
-                        Target: {config.targetChannelName || config.targetChannelId || "Configured"}
+                        Target: {config.targetChannelName || config.targetChannelId || "Not set yet"}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 self-end sm:self-center">
+                <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
                   <a
                     href={deepLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="rounded-xl px-3 py-1.5 text-xs font-bold text-[#0088cc] hover:bg-sky-100/70 active:scale-95 transition ring-1 ring-sky-200"
+                    className="whitespace-nowrap shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold text-[#0088cc] hover:bg-sky-100/70 active:scale-95 transition ring-1 ring-sky-200"
                   >
                     Open Bot
                   </a>
@@ -629,9 +624,10 @@ export default function TelegramBotPage() {
                     type="button"
                     onClick={handleDisconnectBot}
                     disabled={disconnecting}
-                    className="rounded-xl px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-100/70 active:scale-95 transition ring-1 ring-red-200"
+                    title="Unlink / Disconnect Telegram"
+                    className="whitespace-nowrap shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-100/70 active:scale-95 transition ring-1 ring-red-200"
                   >
-                    {disconnecting ? "Disconnecting..." : "Unlink / Disconnect Telegram"}
+                    {disconnecting ? "Disconnecting..." : "Unlink"}
                   </button>
                 </div>
               </div>
@@ -897,39 +893,6 @@ export default function TelegramBotPage() {
           </div>
         </div>
       </form>
-
-      {/* SECTION 4: Developer / Worker Bot API Contract Card */}
-      <div className="overflow-hidden rounded-3xl bg-[#1C2127] text-white shadow-sm ring-1 ring-white/10 p-5 space-y-3">
-        <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-          <div className="flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-emerald-400" />
-            <h4 className="font-mono text-xs font-bold text-white">Worker Bot API Sync</h4>
-          </div>
-          <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-mono text-emerald-300 ring-1 ring-emerald-500/30">
-            HTTP REST
-          </span>
-        </div>
-
-        <p className="text-[11px] text-gray-300 leading-relaxed">
-          Your external Python bot (Telethon / Pyrogram / Aiogram) can query active channel configurations and tracking subIDs in real-time via:
-        </p>
-
-        <div className="relative rounded-2xl bg-black/50 p-3 font-mono text-[11px] text-emerald-300 overflow-x-auto">
-          <code>{sampleCurl}</code>
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(sampleCurl);
-              setCopiedCurl(true);
-              setTimeout(() => setCopiedCurl(false), 2000);
-            }}
-            className="absolute top-2 right-2 rounded bg-white/10 p-1 text-white hover:bg-white/20 active:scale-95"
-            title="Copy cURL"
-          >
-            {copiedCurl ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

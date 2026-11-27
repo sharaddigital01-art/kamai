@@ -52,6 +52,15 @@ export async function GET(req: Request) {
 
     // 2. Multi-channel listing: requested by Python worker via activeOnly=true or worker header
     if (activeOnly || (isHeaderAuth && !queryTelegramId && !queryUserId)) {
+      if (!isHeaderAuth) {
+        const sessionUser = await getApiUser().catch(() => null);
+        if (!sessionUser || sessionUser.role !== "ADMIN") {
+          return NextResponse.json(
+            { error: "Access denied. Valid x-worker-secret or Admin authorization required." },
+            { status: 401 }
+          );
+        }
+      }
       const configs: Array<{
         userId: string;
         telegramUserId: string;
@@ -107,7 +116,7 @@ export async function GET(req: Request) {
             configs.push({
               userId: item.userId,
               telegramUserId: item.telegramUserId || "",
-              sessionString: item.sessionString || null,
+              sessionString: isHeaderAuth ? (item.sessionString || null) : (item.sessionString ? "[PROTECTED_ACTIVE_SESSION]" : null),
               sourceChannels:
                 item.sourceChannels && Array.isArray(item.sourceChannels)
                   ? item.sourceChannels
@@ -146,7 +155,7 @@ export async function GET(req: Request) {
           configs.push({
             userId: item.userId,
             telegramUserId: item.telegramUserId || "",
-            sessionString: item.sessionString || null,
+            sessionString: isHeaderAuth ? (item.sessionString || null) : (item.sessionString ? "[PROTECTED_ACTIVE_SESSION]" : null),
             sourceChannels:
               item.sourceChannels && Array.isArray(item.sourceChannels)
                 ? item.sourceChannels
@@ -533,7 +542,14 @@ export async function POST(req: Request) {
       }
 
       if (!targetUserId) {
-        targetUserId = DEMO_USER.id;
+        if (process.env.NODE_ENV !== "production") {
+          targetUserId = DEMO_USER.id;
+        } else {
+          return NextResponse.json(
+            { error: "No user account linked to this Telegram ID. Please link your account first." },
+            { status: 404 }
+          );
+        }
       }
     }
 

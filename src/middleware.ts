@@ -7,7 +7,11 @@ const AUTH_COOKIE = "kamai_auth_user";
 
 function isAuthorizedAdmin(email?: string | null): boolean {
   if (!email) return false;
-  const envEmails = process.env.ADMIN_EMAILS || "admin@earnkaro.com,admin@earnkaro.local,admin@gmail.com";
+  const defaultAdminEmails =
+    process.env.NODE_ENV === "production"
+      ? "support@kamaikaro.in,admin@kamaikaro.in"
+      : "support@kamaikaro.in,admin@kamaikaro.in,admin@earnkaro.com,admin@earnkaro.local";
+  const envEmails = process.env.ADMIN_EMAILS || defaultAdminEmails;
   const list = envEmails
     .toLowerCase()
     .split(",")

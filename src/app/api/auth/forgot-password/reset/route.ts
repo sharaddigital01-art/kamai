@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { verifyPasswordResetOtp } from "@/lib/otp";
+import { verifyPasswordResetOtpAsync } from "@/lib/otp";
 import { prisma } from "@/lib/prisma";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 const ResetPasswordSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address").toLowerCase(),
   otp: z.string().trim().min(4, "Please enter the 6-digit verification code"),
-  newPassword: z.string().min(6, "New password must be at least 6 characters"),
+  newPassword: z.string().min(8, "New password must be at least 8 characters"),
 });
 
 export async function POST(req: Request) {
@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     const cookieToken = cookieStore.get("kamai_pending_otp")?.value || null;
 
     // 1. Verify OTP
-    const verification = verifyPasswordResetOtp({
+    const verification = await verifyPasswordResetOtpAsync({
       email: cleanEmail,
       otp: cleanInputOtp,
       cookieToken,

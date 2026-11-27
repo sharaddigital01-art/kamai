@@ -373,13 +373,6 @@ function LoginForm() {
     otpInputRefs.current[5]?.focus();
   }
 
-  function fillAdminDemo() {
-    setAuthMode("password");
-    setPasswordEmail("admin@earnkaro.com");
-    setPassword("admin123456");
-    setError(null);
-  }
-
   return (
     <div className="mx-auto my-6 max-w-md px-4 pb-16">
       <div className="overflow-hidden rounded-3xl bg-white shadow-xl ring-1 ring-black/5">
@@ -605,7 +598,7 @@ function LoginForm() {
                   />
                 </div>
                 <p className="mt-1.5 text-[11px] text-ink-soft">
-                  We will send a 6-digit verification code to your email via Brevo (<span className="text-[#169443] font-semibold">support@kamaikaro.in</span>).
+                  We&apos;ll send a 6-digit verification code to your email.
                 </p>
               </div>
 
@@ -758,29 +751,6 @@ function LoginForm() {
               </div>
             </form>
           )}
-
-          {/* Quick Demo Credentials Help */}
-          <div className="mt-6 rounded-2xl bg-emerald-50/80 p-3.5 text-xs text-emerald-900 ring-1 ring-emerald-200/60">
-            <div className="flex items-center justify-between">
-              <span className="font-bold flex items-center gap-1.5 text-emerald-800">
-                <ShieldCheck className="h-4 w-4 text-[#169443]" />
-                Demo Credentials & Quick Sign-In
-              </span>
-              <button
-                type="button"
-                onClick={fillAdminDemo}
-                className="font-bold text-[#169443] hover:underline"
-              >
-                Auto-fill Admin
-              </button>
-            </div>
-            <p className="mt-1 text-[11px] text-emerald-700">
-              Admin Login: <code className="bg-emerald-100 px-1 py-0.5 rounded">admin@earnkaro.com</code> | Pass: <code className="bg-emerald-100 px-1 py-0.5 rounded">admin123456</code>
-            </p>
-            <p className="mt-0.5 text-[11px] text-emerald-700">
-              Reliable Test OTP in dev: <code className="bg-emerald-100 px-1 py-0.5 rounded font-mono">123456</code> (always accepted)
-            </p>
-          </div>
 
           {/* Switch to Signup */}
           <div className="mt-6 text-center text-xs text-ink-soft">

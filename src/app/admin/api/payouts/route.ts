@@ -51,7 +51,13 @@ export async function GET() {
           amountPaise: w.amountPaise,
           status: w.status, // REQUESTED | PROCESSING | PAID | FAILED
           method: w.method,
-          upiId: snap?.upiId || (w.method === "UPI" ? "UPI Account" : "Bank Transfer"),
+          upiId:
+            snap?.upiId ||
+            (snap?.accountLast4
+              ? `${snap.bankName || "Bank"} ••••${snap.accountLast4} (${snap.ifsc || ""})`
+              : w.method === "UPI"
+              ? "UPI Account"
+              : "Bank Transfer"),
           accountHolder: snap?.accountHolder || null,
           utr: w.utr || null,
           failureReason: w.failureReason || null,

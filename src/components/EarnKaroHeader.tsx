@@ -24,15 +24,10 @@ import {
   UserPlus,
 } from "lucide-react";
 import { formatINR } from "@/lib/money";
+import { getInitials } from "@/lib/userUtils";
 import {
-  getCachedUser,
-  setCachedUser,
-  getCachedStats,
-  setCachedStats,
   fetchWithSwr,
-  CACHE_KEY_USER,
   CACHE_KEY_STATS,
-  invalidateClientCache,
 } from "@/lib/clientCache";
 import { useAuth } from "@/context/AuthContext";
 
@@ -52,90 +47,55 @@ export function EarnKaroHeader({
   const router = useRouter();
   const { user: authUser, isAdmin: authIsAdmin, logout: authLogout } = useAuth();
 
-  // Instant synchronous state initialization from memory/SWR cache (<100ms / 0ms)
-  const [user, setUser] = useState<{ id: string; name: string | null; email: string | null; role: string } | null>(() => {
-    if (authUser) return authUser;
-    const cached = getCachedUser();
-    return cached?.authenticated && cached.user ? cached.user : null;
-  });
-  const [isAdmin, setIsAdmin] = useState(() => {
-    if (authIsAdmin !== undefined) return authIsAdmin;
-    const cached = getCachedUser();
-    return Boolean(cached?.isAdmin);
-  });
+  const [user, setUser] = useState<{ id: string; name: string | null; email: string | null; role: string } | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  const [liveProfit, setLiveProfit] = useState(initialTotalProfit);
+  const [liveAvailable, setLiveAvailable] = useState(initialAvailable);
+  const [livePending, setLivePending] = useState(0);
 
   // Always keep user and isAdmin in sync with root AuthContext
   useEffect(() => {
     setUser(authUser);
     setIsAdmin(authIsAdmin);
-  }, [authUser, authIsAdmin]);
-
-  const [liveProfit, setLiveProfit] = useState(() => {
-    const cachedStats = getCachedStats();
-    return cachedStats?.balances?.lifetime ?? initialTotalProfit;
-  });
-
-  useEffect(() => {
-    // SWR fetch: deduped across 60 seconds, returns instant cache and updates in background
-    fetchWithSwr(
-      CACHE_KEY_USER,
-      async () => {
-        const res = await fetch("/api/auth/me");
-        if (!res.ok) return { authenticated: false, user: null, isAdmin: false };
-        const data = await res.json();
-        return {
-          authenticated: Boolean(data.authenticated),
-          user: data.user || null,
-          isAdmin: Boolean(data.isAdmin || data.user?.role === "ADMIN"),
-        };
-      },
-      {
-        maxAgeMs: 60 * 1000,
-        onBackgroundUpdate: (fresh) => {
-          if (fresh.authenticated && fresh.user) {
-            setUser(fresh.user);
-            setIsAdmin(fresh.isAdmin);
-          } else {
-            setUser(null);
-            setIsAdmin(false);
-          }
-        },
-      }
-    ).then((data) => {
-      if (data.authenticated && data.user) {
-        setUser(data.user);
-        setIsAdmin(data.isAdmin);
-      } else {
-        setUser(null);
-        setIsAdmin(false);
-      }
-    }).catch(() => {});
+    if (!authUser) {
+      setLiveProfit(0);
+      setLiveAvailable(0);
+      setLivePending(0);
+      return;
+    }
 
     fetchWithSwr(
-      CACHE_KEY_STATS,
+      `${CACHE_KEY_STATS}_${authUser.id}`,
       async () => {
-        const res = await fetch("/api/stats");
+        const res = await fetch("/api/stats", { cache: "no-store" });
         if (!res.ok) return null;
         return res.json();
       },
       {
         maxAgeMs: 60 * 1000,
         onBackgroundUpdate: (fresh) => {
-          if (fresh?.balances?.lifetime !== undefined) {
-            setLiveProfit(fresh.balances.lifetime);
+          if (fresh?.balances) {
+            setLiveProfit(fresh.balances.lifetime ?? 0);
+            setLiveAvailable(fresh.balances.available ?? 0);
+            setLivePending(fresh.balances.pending ?? 0);
           }
         },
       }
     ).then((statsData) => {
-      if (statsData?.balances?.lifetime !== undefined) {
-        setLiveProfit(statsData.balances.lifetime);
+      if (statsData?.balances) {
+        setLiveProfit(statsData.balances.lifetime ?? 0);
+        setLiveAvailable(statsData.balances.available ?? 0);
+        setLivePending(statsData.balances.pending ?? 0);
       }
     }).catch(() => {});
-  }, [pathname]);
+  }, [authUser, authIsAdmin, pathname]);
 
   async function handleLogout() {
     try {
       setLiveProfit(0);
+      setLiveAvailable(0);
+      setLivePending(0);
       setDrawerOpen(false);
       await authLogout();
     } catch {
@@ -235,18 +195,24 @@ export function EarnKaroHeader({
           </div>
         )}
 
-        {/* Sticky Total Profit Bar */}
+        {/* Sticky Profit & Available Balance Bar */}
         <div className="border-t border-white/10 bg-[#0e301b] py-2 px-3 text-xs shadow-inner">
           <div className="mx-auto flex max-w-lg items-center justify-between md:max-w-2xl lg:max-w-4xl">
             <div className="flex items-center gap-2">
               <span className="flex h-2 w-2 rounded-full bg-[#22c55e] animate-pulse" />
-              <span className="text-white/80 font-medium">My Total Profit:</span>
+              <span className="text-white/80 font-medium">Available:</span>
               <span className="num font-black text-white text-sm tracking-tight">
-                {formatINR(liveProfit)}
+                {formatINR(liveAvailable)}
               </span>
+              {liveProfit > liveAvailable && (
+                <span className="hidden sm:inline text-[11px] text-emerald-200/80">
+                  (Total: {formatINR(liveProfit)})
+                </span>
+              )}
             </div>
             <Link
               href="/earnings"
+              prefetch={true}
               className="rounded-full bg-[#1ba34e] px-3 py-1 text-[11px] font-bold text-white shadow-sm hover:bg-[#169443] transition active:scale-95"
             >
               Withdraw
@@ -272,7 +238,7 @@ export function EarnKaroHeader({
                 {user ? (
                   <div className="flex items-center gap-2">
                     <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20 font-display font-extrabold text-base text-white ring-2 ring-white/40">
-                      {(user.name || user.email || "P").slice(0, 2).toUpperCase()}
+                      {getInitials(user.name, user.email)}
                     </span>
                     <div>
                       <h3 className="font-bold text-sm leading-snug">{user.name || "Kamai Karo Partner"}</h3>
@@ -303,10 +269,10 @@ export function EarnKaroHeader({
               {user ? (
                 <div className="mt-4 rounded-xl bg-black/25 p-3">
                   <p className="text-[10px] uppercase font-semibold tracking-wider text-emerald-300">
-                    Total Confirmed Profit
+                    Available to Withdraw
                   </p>
                   <div className="flex items-baseline justify-between mt-0.5">
-                    <p className="num text-lg font-black text-white">{formatINR(liveProfit)}</p>
+                    <p className="num text-lg font-black text-white">{formatINR(liveAvailable)}</p>
                     <Link
                       href="/earnings"
                       prefetch={true}
@@ -315,6 +281,10 @@ export function EarnKaroHeader({
                     >
                       View Details →
                     </Link>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-emerald-100/80 border-t border-white/10 pt-1.5">
+                    <span>Total Earned: {formatINR(liveProfit)}</span>
+                    <span>Pending: {formatINR(livePending)}</span>
                   </div>
                 </div>
               ) : (
@@ -385,7 +355,7 @@ export function EarnKaroHeader({
               </p>
 
               <a
-                href="https://t.me/kamaikaro_bot"
+                href="https://t.me/kamaikaro01"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center justify-between rounded-xl px-3.5 py-2.5 text-ink hover:bg-canvas transition"
@@ -395,7 +365,7 @@ export function EarnKaroHeader({
                   <span>Join Our Telegram</span>
                 </div>
                 <span className="rounded-full bg-[#0088cc]/10 text-[#0088cc] px-2 py-0.5 text-[10px] font-bold">
-                  200K+
+                  Official
                 </span>
               </a>
 

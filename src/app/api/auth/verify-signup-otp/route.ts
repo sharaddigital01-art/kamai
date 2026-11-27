@@ -11,7 +11,7 @@ import {
   getUserBalances,
 } from "@/lib/mockData";
 import { AUTH_COOKIE, isAdminEmail, signAuthPayload } from "@/lib/auth";
-import { verifyUnifiedOtp } from "@/lib/otp";
+import { verifyUnifiedOtpAsync } from "@/lib/otp";
 import { supabaseAdmin, getSupabaseAdmin } from "@/lib/supabase/admin";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/mockData";
@@ -50,7 +50,7 @@ export async function POST(req: Request) {
     }
 
     // 1. Verify against Unified Brevo OTP Store
-    const verification = verifyUnifiedOtp({
+    const verification = await verifyUnifiedOtpAsync({
       email: cleanEmail,
       otp: cleanInputOtp,
       cookieToken,

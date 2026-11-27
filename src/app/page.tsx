@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { HeroBannerCarousel } from "@/components/home/HeroBannerCarousel";
 import { LandingGuestHeroBanner } from "@/components/home/LandingGuestHeroBanner";
 import { CategoryPills } from "@/components/home/CategoryPills";
@@ -7,8 +8,29 @@ import { FlashDealHero } from "@/components/home/FlashDealHero";
 import { CategorySectionDeals } from "@/components/home/CategorySectionDeals";
 import { DynamicFeaturedDealsSection } from "@/components/home/DynamicFeaturedDealsSection";
 import { DealFeed } from "@/components/DealFeed";
-import { getDeals, parseDealFilters } from "@/lib/deals";
+import { getDeals, parseDealFilters, type DealFilters } from "@/lib/deals";
 import { getBanners, getFeaturedDeals } from "@/app/admin/content/contentStore";
+
+const getCachedPublicBanners = unstable_cache(
+  () => getBanners(false).catch(() => []),
+  ["home-banners"],
+  { revalidate: 300, tags: ["home-catalog"] }
+);
+
+const getCachedFeaturedDeals = unstable_cache(
+  () => getFeaturedDeals(false).catch(() => []),
+  ["home-featured-deals"],
+  { revalidate: 300, tags: ["home-catalog"] }
+);
+
+const getCachedHomeDeals = unstable_cache(
+  (filtersJson: string) => {
+    const parsed = JSON.parse(filtersJson) as DealFilters;
+    return getDeals({ ...parsed, page: 1, limit: 30 });
+  },
+  ["home-deals"],
+  { revalidate: 300, tags: ["home-catalog"] }
+);
 
 export default async function HomePage({
   searchParams,
@@ -17,21 +39,55 @@ export default async function HomePage({
 }) {
   const sp = await searchParams;
   const filters = parseDealFilters(sp);
+  const filtersKey = JSON.stringify({
+    q: filters.q ?? "",
+    store: filters.store ?? "",
+    category: filters.category ?? "",
+    sort: filters.sort ?? "",
+  });
 
-  // Fetch dynamic CMS banners and featured deals alongside catalog deals
+  // Fetch dynamic CMS banners and featured deals alongside cached catalog deals (5-min ISR)
   const [dynamicBanners, dynamicFeaturedDeals, allDeals] = await Promise.all([
-    getBanners(false).catch(() => []),
-    getFeaturedDeals(false).catch(() => []),
-    getDeals({ ...filters, page: 1, limit: 30 }),
+    getCachedPublicBanners(),
+    getCachedFeaturedDeals(),
+    getCachedHomeDeals(filtersKey),
   ]);
   const items = allDeals.items;
 
-  // Filter deals for category sections
-  const flipkartDeals = items.filter((d) => d.store.slug === "flipkart").slice(0, 4);
-  const amazonDeals = items.filter((d) => d.store.slug === "amazon").slice(0, 4);
-  const fashionDeals = items
-    .filter((d) => d.category === "fashion" || d.category === "footwear" || d.category === "accessories" || d.store.slug === "myntra" || d.store.slug === "ajio")
-    .slice(0, 4);
+  // Deduplicate deals across homepage sections so each row/grid shows distinct items in balanced 4-card rows
+  const usedIds = new Set<string>();
+  const takeUnique = (candidates: typeof items, count: number) => {
+    const picked: typeof items = [];
+    for (const item of candidates) {
+      if (picked.length >= count) break;
+      if (!usedIds.has(item.id)) {
+        usedIds.add(item.id);
+        picked.push(item);
+      }
+    }
+    return picked;
+  };
+
+  const topSellerDeals = takeUnique(items, 4);
+  const flipkartDeals = takeUnique(
+    items.filter((d) => d.store.slug === "flipkart"),
+    4
+  );
+  const amazonDeals = takeUnique(
+    items.filter((d) => d.store.slug === "amazon"),
+    4
+  );
+  const fashionDeals = takeUnique(
+    items.filter(
+      (d) =>
+        d.category === "fashion" ||
+        d.category === "footwear" ||
+        d.category === "accessories" ||
+        d.store.slug === "myntra" ||
+        d.store.slug === "ajio"
+    ),
+    4
+  );
 
   const hasSpecificFilter = Boolean(filters.q || filters.store || (filters.category && filters.category !== "super-sellers"));
 
@@ -74,16 +130,15 @@ export default async function HomePage({
             <h2 className="font-display text-lg font-extrabold uppercase tracking-tight text-ink">
               {filters.q ? `Results for "${filters.q}"` : `${filters.store ? filters.store.toUpperCase() : filters.category?.toUpperCase()} DEALS`}
             </h2>
-            <span className="text-xs text-ink-soft">{allDeals.total} Deals</span>
           </div>
           <DealFeed initial={allDeals} filters={filters} />
         </section>
       ) : (
         <>
-          {/* 4. Top Sellers 2-Column Grid */}
-          <TopSellersGrid deals={items} />
+          {/* 4. Top Sellers Balanced Grid */}
+          <TopSellersGrid deals={topSellerDeals} />
 
-          {/* 5. Flash Deals Red Hero with Countdown */}
+          {/* 5. Flash Deals Red Hero with UTC Countdown */}
           <FlashDealHero />
 
           {/* 6. Flipkart Top Sellers */}
@@ -92,7 +147,7 @@ export default async function HomePage({
             storeBadge="Flipkart"
             badgeBg="bg-[#2874F0]"
             storeSlug="flipkart"
-            deals={flipkartDeals.length > 0 ? flipkartDeals : items.slice(0, 4)}
+            deals={flipkartDeals}
           />
 
           {/* 7. Amazon Festival */}
@@ -101,7 +156,7 @@ export default async function HomePage({
             storeBadge="Amazon"
             badgeBg="bg-[#FF9900]"
             storeSlug="amazon"
-            deals={amazonDeals.length > 0 ? amazonDeals : items.slice(2, 6)}
+            deals={amazonDeals}
           />
 
           {/* 8. Best in Fashion */}
@@ -110,7 +165,7 @@ export default async function HomePage({
             storeBadge="Myntra & Ajio"
             badgeBg="bg-[#E5336A]"
             storeSlug="myntra"
-            deals={fashionDeals.length > 0 ? fashionDeals : items.slice(4, 8)}
+            deals={fashionDeals}
           />
         </>
       )}

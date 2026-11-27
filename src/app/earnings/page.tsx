@@ -26,7 +26,14 @@ export default async function EarningsPage() {
     createdAt: Date;
   }> = MOCK_LEDGER_ROWS;
   let withdrawals: Array<{ id: string; requestedAt: Date; amountPaise: number; status: any }> = MOCK_WITHDRAWALS;
-  let payout: { upiId: string | null; accountHolder: string | null } | null = MOCK_PAYOUT;
+  let payout: {
+    method: "UPI" | "BANK";
+    upiId: string | null;
+    accountHolder: string | null;
+    bankName: string | null;
+    accountLast4: string | null;
+    ifsc: string | null;
+  } | null = MOCK_PAYOUT;
 
   if (isDatabaseConfigured()) {
     try {
@@ -79,7 +86,12 @@ export default async function EarningsPage() {
               inProgress={inProgress}
               userEmail={user.email ?? ""}
               userName={user.name ?? undefined}
+              defaultMethod={payout?.method ?? "UPI"}
               defaultUpiId={payout?.upiId ?? undefined}
+              defaultAccountHolder={payout?.accountHolder ?? undefined}
+              defaultBankName={payout?.bankName ?? undefined}
+              defaultAccountLast4={payout?.accountLast4 ?? undefined}
+              defaultIfsc={payout?.ifsc ?? undefined}
             />
           </section>
 
@@ -92,7 +104,14 @@ export default async function EarningsPage() {
         </div>
 
         <aside className="space-y-6">
-          <PayoutForm upiId={payout?.upiId ?? null} accountHolder={payout?.accountHolder ?? null} />
+          <PayoutForm
+            method={payout?.method ?? "UPI"}
+            upiId={payout?.upiId ?? null}
+            accountHolder={payout?.accountHolder ?? null}
+            bankName={payout?.bankName ?? null}
+            accountLast4={payout?.accountLast4 ?? null}
+            ifsc={payout?.ifsc ?? null}
+          />
 
           <section aria-labelledby="hist-h">
             <h2 id="hist-h" className="mb-3 font-display text-lg font-bold">

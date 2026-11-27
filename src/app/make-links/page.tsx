@@ -22,17 +22,27 @@ import {
   ArrowRight,
   Tag,
 } from "lucide-react";
-import { detectStore } from "@/lib/linkConverter";
+import { detectStore, extractUrl } from "@/lib/linkConverter";
 import { formatINR } from "@/lib/money";
-import { getCachedUser, fetchWithSwr, CACHE_KEY_USER } from "@/lib/clientCache";
+import { fetchWithSwr, CACHE_KEY_USER } from "@/lib/clientCache";
 
 const QUICK_CHIPS = [
-  { name: "Flipkart", url: "https://www.flipkart.com/search?q=wireless+earbuds", color: "#2874F0" },
-  { name: "Ajio", url: "https://www.ajio.com/search/?text=jeans", color: "#3D4F5E" },
+  { name: "Flipkart", url: "https://www.flipkart.com/boat-airdopes-141-bluetooth-headset/p/itm7c7f57851df07", color: "#2874F0" },
+  { name: "Ajio", url: "https://www.ajio.com/s/mens-jeans-4461-74521", color: "#3D4F5E" },
   { name: "Myntra", url: "https://www.myntra.com/men-tshirts", color: "#E5336A" },
   { name: "JioMart", url: "https://www.jiomart.com/p/groceries/sample-deal", color: "#0078AD" },
   { name: "Amazon", url: "https://www.amazon.in/dp/B08N5WRWNW", color: "#FF9900" },
 ];
+
+interface RecentLinkItem {
+  id: string;
+  code: string;
+  shortUrl: string;
+  canonicalUrl: string;
+  clickCount: number;
+  createdAt: string;
+  store?: { name: string; slug: string } | null;
+}
 
 function MakeLinksContent() {
   const router = useRouter();
@@ -42,10 +52,7 @@ function MakeLinksContent() {
   const [inputUrl, setInputUrl] = useState(initialUrl);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(() => {
-    const cached = getCachedUser();
-    return cached ? cached.authenticated : null;
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [result, setResult] = useState<{
     code: string;
     shortUrl: string;
@@ -53,10 +60,32 @@ function MakeLinksContent() {
     estimatedProfitPaise: number | null;
   } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedRecentCode, setCopiedRecentCode] = useState<string | null>(null);
   const [showTips, setShowTips] = useState(true);
   const [featuredDeals, setFeaturedDeals] = useState<any[]>([]);
+  const [featuredLoading, setFeaturedLoading] = useState(true);
+  const [recentLinks, setRecentLinks] = useState<RecentLinkItem[]>([]);
+  const [recentLoading, setRecentLoading] = useState(false);
 
   const detected = useMemo(() => detectStore(inputUrl), [inputUrl]);
+  const extracted = useMemo(() => extractUrl(inputUrl), [inputUrl]);
+
+  async function refreshRecentLinks() {
+    setRecentLoading(true);
+    try {
+      const res = await fetch("/api/links?limit=5", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.links)) {
+          setRecentLinks(data.links);
+        }
+      }
+    } catch {
+      //
+    } finally {
+      setRecentLoading(false);
+    }
+  }
 
   useEffect(() => {
     fetch("/api/content")
@@ -66,7 +95,8 @@ function MakeLinksContent() {
           setFeaturedDeals(data.featuredDeals);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setFeaturedLoading(false));
   }, []);
 
   useEffect(() => {
@@ -86,10 +116,20 @@ function MakeLinksContent() {
         maxAgeMs: 60 * 1000,
         onBackgroundUpdate: (fresh) => {
           setIsAuthenticated(fresh.authenticated);
+          if (fresh.authenticated) {
+            void refreshRecentLinks();
+          } else {
+            setRecentLinks([]);
+          }
         },
       }
     )
-      .then((data) => setIsAuthenticated(data.authenticated))
+      .then((data) => {
+        setIsAuthenticated(data.authenticated);
+        if (data.authenticated) {
+          void refreshRecentLinks();
+        }
+      })
       .catch(() => setIsAuthenticated(false));
   }, []);
 
@@ -112,6 +152,13 @@ function MakeLinksContent() {
     if (e) e.preventDefault();
     if (!inputUrl.trim()) return;
 
+    if (!extracted || !detected) {
+      setError(
+        "Unsupported store domain. Please paste a valid link from Amazon, Flipkart, Myntra, Ajio, Nykaa, Croma, Tata CLiQ, JioMart, Samsung, BoAt, Puma, or another supported partner."
+      );
+      return;
+    }
+
     if (isAuthenticated === false) {
       router.push(`/login?next=${encodeURIComponent("/make-links?url=" + encodeURIComponent(inputUrl.trim()))}`);
       return;
@@ -130,7 +177,11 @@ function MakeLinksContent() {
       const data = await res.json();
 
       if (!res.ok) {
-        setError(data.error?.message || "Could not generate link. Please verify URL format.");
+        setError(
+          data.error?.message ||
+            (typeof data.error === "string" ? data.error : null) ||
+            "Could not generate link. Please verify URL format."
+        );
         setLoading(false);
         return;
       }
@@ -141,6 +192,7 @@ function MakeLinksContent() {
         storeName: data.link.store.name,
         estimatedProfitPaise: data.estimatedProfitPaise,
       });
+      void refreshRecentLinks();
     } catch {
       setError("Network issue. Please try again.");
     } finally {
@@ -160,7 +212,7 @@ function MakeLinksContent() {
     : "";
 
   return (
-    <div className="space-y-6 pt-2 pb-14 max-w-xl mx-auto">
+    <div className="space-y-6 pt-2 pb-24 max-w-xl mx-auto">
       {isAuthenticated === false && (
         <div className="rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-200/80 flex items-center justify-between text-xs text-amber-900 shadow-sm">
           <div className="flex items-center gap-2">
@@ -224,8 +276,14 @@ function MakeLinksContent() {
               <span className="inline-flex items-center gap-1.5 font-bold text-[#134024]">
                 <Check className="h-3.5 w-3.5 text-[#169443]" /> {detected.name} link recognized
               </span>
+            ) : inputUrl.trim() && extracted ? (
+              <span className="text-red-600 text-[11px] font-medium">
+                Unsupported domain — paste a supported store link (Amazon, Flipkart, Myntra, Ajio, etc.)
+              </span>
             ) : inputUrl.trim() ? (
-              <span className="text-ink-faint text-[11px]">Paste a valid Flipkart, Myntra or Ajio link</span>
+              <span className="text-ink-faint text-[11px]">
+                Paste a valid Amazon, Flipkart, Myntra, Ajio, Nykaa, or Croma link
+              </span>
             ) : (
               <span />
             )}
@@ -347,7 +405,16 @@ function MakeLinksContent() {
       </div>
 
       {/* Featured Steal Deals from Content CMS (Click to Make Link) */}
-      {featuredDeals.length > 0 && (
+      {featuredLoading ? (
+        <div className="space-y-2 animate-pulse">
+          <div className="h-4 w-44 rounded bg-black/5 ml-1" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {[1, 2].map((i) => (
+              <div key={i} className="h-[62px] rounded-2xl bg-white ring-1 ring-black/5" />
+            ))}
+          </div>
+        </div>
+      ) : featuredDeals.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-bold text-ink-soft uppercase tracking-wider flex items-center gap-1">
@@ -431,6 +498,75 @@ function MakeLinksContent() {
           </div>
         </div>
       </div>
+
+      {/* Recent Links (Last 5) */}
+      {isAuthenticated && (recentLoading || recentLinks.length > 0) && (
+        <div className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display font-bold text-sm text-ink flex items-center gap-2">
+              <Link2 className="h-4 w-4 text-[#169443]" />
+              <span>Recent Links</span>
+            </h3>
+            <Link
+              href="/links"
+              prefetch={true}
+              className="text-xs font-bold text-[#169443] hover:underline flex items-center gap-1"
+            >
+              <span>View All History</span>
+              <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+
+          {recentLoading && recentLinks.length === 0 ? (
+            <div className="space-y-2 animate-pulse">
+              {[1, 2].map((i) => (
+                <div key={i} className="h-12 rounded-2xl bg-canvas" />
+              ))}
+            </div>
+          ) : (
+            <div className="divide-y divide-black/5">
+              {recentLinks.slice(0, 5).map((item) => (
+                <div key={item.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#134024]">
+                        {item.store?.name || "Store"}
+                      </span>
+                      <span className="text-[10px] text-ink-faint">
+                        {item.clickCount} {item.clickCount === 1 ? "click" : "clicks"}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-xs font-semibold text-ink">
+                      {item.shortUrl}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(item.shortUrl);
+                      setCopiedRecentCode(item.code);
+                      setTimeout(() => setCopiedRecentCode(null), 1800);
+                    }}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-canvas px-2.5 py-1.5 text-[11px] font-bold text-ink hover:bg-emerald-50 hover:text-[#169443] transition"
+                  >
+                    {copiedRecentCode === item.code ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#169443]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 4. Best Practices & Tips Expandable Checklist */}
       <div className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5">

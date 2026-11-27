@@ -119,69 +119,81 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ code
   const ipHash = hashIp(ip);
   const devType = deviceType(ua);
 
-  // Record live click row in database immediately before redirecting
+  // Non-blocking zero-drop click tracking via Next.js after() in production runtime; awaited synchronously in tests
   if (isDatabaseConfigured()) {
-    try {
-      if (link.isShortLink) {
-        await prisma.$transaction([
-          prisma.click.create({
-            data: {
-              shortLinkId: link.id,
-              userId: link.userId || undefined,
-              subId: link.subId || undefined,
-              ipHash,
-              userAgent: ua.slice(0, 300) || null,
-              referer,
-              deviceType: devType,
-              isBot,
-              createdAt: clickedAt,
-            },
-          }),
-          ...(isBot
-            ? []
-            : [
-                prisma.shortLink.update({
-                  where: { id: link.id },
-                  data: { clickCount: { increment: 1 } },
-                }),
-              ]),
-        ]);
-      } else {
-        await prisma.$transaction([
-          prisma.click.create({
-            data: {
-              linkId: link.id,
-              userId: link.userId || undefined,
-              subId: link.subId || undefined,
-              storeId: link.storeId || undefined,
-              ipHash,
-              userAgent: ua.slice(0, 300) || null,
-              referer,
-              deviceType: devType,
-              isBot,
-              createdAt: clickedAt,
-            },
-          }),
-          ...(isBot
-            ? []
-            : [
-                prisma.generatedLink.update({
-                  where: { id: link.id },
-                  data: { clickCount: { increment: 1 }, lastClickedAt: clickedAt },
-                }),
-                ...(link.dealId
-                  ? [
-                      prisma.deal.update({
-                        where: { id: link.dealId },
-                        data: { clickCount: { increment: 1 } },
-                      }),
-                    ]
-                  : []),
-              ]),
-        ]);
+    const persistClick = async () => {
+      try {
+        if (link.isShortLink) {
+          await prisma.$transaction([
+            prisma.click.create({
+              data: {
+                shortLinkId: link.id,
+                userId: link.userId || undefined,
+                subId: link.subId || undefined,
+                ipHash,
+                userAgent: ua.slice(0, 300) || null,
+                referer,
+                deviceType: devType,
+                isBot,
+                createdAt: clickedAt,
+              },
+            }),
+            ...(isBot
+              ? []
+              : [
+                  prisma.shortLink.update({
+                    where: { id: link.id },
+                    data: { clickCount: { increment: 1 } },
+                  }),
+                ]),
+          ]);
+        } else {
+          await prisma.$transaction([
+            prisma.click.create({
+              data: {
+                linkId: link.id,
+                userId: link.userId || undefined,
+                subId: link.subId || undefined,
+                storeId: link.storeId || undefined,
+                ipHash,
+                userAgent: ua.slice(0, 300) || null,
+                referer,
+                deviceType: devType,
+                isBot,
+                createdAt: clickedAt,
+              },
+            }),
+            ...(isBot
+              ? []
+              : [
+                  prisma.generatedLink.update({
+                    where: { id: link.id },
+                    data: { clickCount: { increment: 1 }, lastClickedAt: clickedAt },
+                  }),
+                  ...(link.dealId
+                    ? [
+                        prisma.deal.update({
+                          where: { id: link.dealId },
+                          data: { clickCount: { increment: 1 } },
+                        }),
+                      ]
+                    : []),
+                ]),
+          ]);
+        }
+      } catch (e) {
+        console.warn("Live click tracking failed in /r/[code]:", e);
       }
-    } catch (e) {
-      console.warn("Live click tracking failed in /r/[code]:", e);
+    };
+
+    if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
+      try {
+        after(persistClick);
+      } catch {
+        await persistClick();
+      }
+    } else {
+      await persistClick();
     }
   }
 

@@ -30,15 +30,10 @@ import {
   KeyRound,
 } from "lucide-react";
 import { formatINR } from "@/lib/money";
+import { getInitials, getReferralUrl } from "@/lib/userUtils";
 import {
-  getCachedUser,
-  setCachedUser,
-  getCachedStats,
-  setCachedStats,
   fetchWithSwr,
-  CACHE_KEY_USER,
   CACHE_KEY_STATS,
-  invalidateClientCache,
 } from "@/lib/clientCache";
 import { useAuth } from "@/context/AuthContext";
 
@@ -82,52 +77,28 @@ export default function ProfilePage() {
   const [copiedId, setCopiedId] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
 
-  // Synchronous 0ms state from memory/SWR cache
-  const cachedUser = getCachedUser();
-  const cachedStats = getCachedStats();
-
-  const [authLoading, setAuthLoading] = useState(() => {
-    if (authUser !== undefined) return authContextLoading;
-    return !cachedUser;
-  });
-  const [user, setUser] = useState<AuthUserData | null>(() => {
-    if (authUser) return authUser as AuthUserData;
-    return cachedUser?.authenticated && cachedUser.user ? (cachedUser.user as AuthUserData) : null;
-  });
-  const [isAdmin, setIsAdmin] = useState(() => {
-    if (authIsAdmin !== undefined) return authIsAdmin;
-    return Boolean(cachedUser?.isAdmin);
-  });
-
-  // Keep synced with root AuthContext
-  useEffect(() => {
-    if (authUser) {
-      setUser(authUser as AuthUserData);
-      setIsAdmin(authIsAdmin);
-      setAuthLoading(false);
-    } else if (!authContextLoading) {
-      setUser(null);
-      setIsAdmin(false);
-      setAuthLoading(false);
-    }
-  }, [authUser, authIsAdmin, authContextLoading]);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [user, setUser] = useState<AuthUserData | null>(null);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
 
   const [loggingOut, setLoggingOut] = useState(false);
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
-  const [balances, setBalances] = useState(() => ({
-    lifetime: cachedStats?.balances?.lifetime || 0,
-    available: cachedStats?.balances?.available || 0,
-    pending: cachedStats?.balances?.pending || 0,
-  }));
+  const [balances, setBalances] = useState({
+    lifetime: 0,
+    available: 0,
+    pending: 0,
+  });
 
-  async function refreshStats() {
+  async function refreshStats(targetUserId?: string) {
+    const uid = targetUserId || user?.id;
+    if (!uid) return;
     try {
       const statsData = await fetchWithSwr(
-        CACHE_KEY_STATS,
+        `${CACHE_KEY_STATS}_${uid}`,
         async () => {
-          const res = await fetch("/api/stats");
+          const res = await fetch("/api/stats", { cache: "no-store" });
           if (!res.ok) throw new Error("Stats fetch failed");
           return res.json();
         },
@@ -145,66 +116,46 @@ export default function ProfilePage() {
     }
   }
 
+  // Keep synced with root AuthContext and scope stats per authenticated user ID
   useEffect(() => {
-    async function init() {
-      try {
-        const userPromise = fetchWithSwr(
-          CACHE_KEY_USER,
-          async () => {
-            const authRes = await fetch("/api/auth/me");
-            if (!authRes.ok) return { authenticated: false, user: null, isAdmin: false };
-            const authData = await authRes.json();
-            return {
-              authenticated: Boolean(authData.authenticated),
-              user: authData.user || null,
-              isAdmin: Boolean(authData.isAdmin || authData.user?.role === "ADMIN"),
-            };
-          },
-          {
-            maxAgeMs: 60 * 1000,
-            onBackgroundUpdate: (fresh) => {
-              if (fresh.authenticated && fresh.user) {
-                setUser(fresh.user as AuthUserData);
-                setIsAdmin(fresh.isAdmin);
-              } else {
-                setUser(null);
-                setIsAdmin(false);
-              }
-            },
+    if (authContextLoading) {
+      setAuthLoading(true);
+      return;
+    }
+
+    if (!authUser) {
+      setUser(null);
+      setIsAdmin(false);
+      setBalances({ lifetime: 0, available: 0, pending: 0 });
+      setAuthLoading(false);
+      return;
+    }
+
+    setUser(authUser as AuthUserData);
+    setIsAdmin(authIsAdmin);
+    setAuthLoading(false);
+
+    fetchWithSwr(
+      `${CACHE_KEY_STATS}_${authUser.id}`,
+      async () => {
+        const statsRes = await fetch("/api/stats", { cache: "no-store" });
+        if (!statsRes.ok) return null;
+        return statsRes.json();
+      },
+      {
+        maxAgeMs: 60 * 1000,
+        onBackgroundUpdate: (fresh) => {
+          if (fresh?.balances) {
+            setBalances({
+              lifetime: fresh.balances.lifetime || 0,
+              available: fresh.balances.available || 0,
+              pending: fresh.balances.pending || 0,
+            });
           }
-        );
-
-        const statsPromise = fetchWithSwr(
-          CACHE_KEY_STATS,
-          async () => {
-            const statsRes = await fetch("/api/stats");
-            if (!statsRes.ok) return null;
-            return statsRes.json();
-          },
-          {
-            maxAgeMs: 60 * 1000,
-            onBackgroundUpdate: (fresh) => {
-              if (fresh?.balances) {
-                setBalances({
-                  lifetime: fresh.balances.lifetime || 0,
-                  available: fresh.balances.available || 0,
-                  pending: fresh.balances.pending || 0,
-                });
-              }
-            },
-          }
-        );
-
-        const [authData, statsData] = await Promise.all([userPromise, statsPromise]);
-
-        if (authData?.authenticated && authData.user) {
-          setUser(authData.user as AuthUserData);
-          setIsAdmin(authData.isAdmin);
-        } else {
-          setUser(null);
-          setIsAdmin(false);
-        }
-
+        },
+      }
+    )
+      .then((statsData) => {
         if (statsData?.balances) {
           setBalances({
             lifetime: statsData.balances.lifetime || 0,
@@ -212,15 +163,9 @@ export default function ProfilePage() {
             pending: statsData.balances.pending || 0,
           });
         }
-      } catch {
-        // Fallback
-      } finally {
-        setAuthLoading(false);
-      }
-    }
-
-    init();
-  }, []);
+      })
+      .catch(() => {});
+  }, [authUser, authIsAdmin, authContextLoading]);
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -245,9 +190,11 @@ export default function ProfilePage() {
     setTimeout(() => setCopiedId(false), 2000);
   }
 
+  const referralShareUrl = getReferralUrl(dynamicReferralCode);
+
   function copyRefCode() {
-    if (!dynamicReferralCode) return;
-    navigator.clipboard?.writeText(dynamicReferralCode);
+    if (!referralShareUrl) return;
+    navigator.clipboard?.writeText(referralShareUrl);
     setCopiedRef(true);
     setTimeout(() => setCopiedRef(false), 2000);
   }
@@ -313,12 +260,7 @@ export default function ProfilePage() {
     );
   }
 
-  const initials = (user.name || user.email || "P")
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  const initials = getInitials(user.name, user.email);
 
   return (
     <div className="space-y-6 pt-2 pb-16 max-w-xl mx-auto px-3 sm:px-4">
@@ -402,19 +344,28 @@ export default function ProfilePage() {
         </div>
 
         {/* Referral Card */}
-        <div className="mt-4 flex items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-xs">
-          <div>
-            <span className="text-[10px] uppercase font-bold text-emerald-200">My Referral Code</span>
-            <p className="font-mono font-bold tracking-wider text-white">{dynamicReferralCode}</p>
+        <div className="mt-4 rounded-xl bg-white/10 px-3 py-2.5 text-xs space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-[10px] uppercase font-bold text-emerald-200">
+                Invite Friends &amp; Earn Referral Rewards
+              </span>
+              <p className="font-mono font-bold tracking-wider text-white">
+                Code: {dynamicReferralCode}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={copyRefCode}
+              className="shrink-0 flex items-center gap-1 rounded-lg bg-white/20 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/30 active:scale-95 transition"
+            >
+              {copiedRef ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copiedRef ? "Link Copied" : "Copy Link"}</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={copyRefCode}
-            className="flex items-center gap-1 rounded-lg bg-white/20 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/30 active:scale-95 transition"
-          >
-            {copiedRef ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>{copiedRef ? "Copied" : "Copy"}</span>
-          </button>
+          <p className="truncate rounded-lg bg-black/20 px-2.5 py-1 font-mono text-[10px] text-emerald-100/90 select-all">
+            {referralShareUrl}
+          </p>
         </div>
       </div>
 
@@ -462,7 +413,7 @@ export default function ProfilePage() {
               <ChevronRight className="h-4 w-4 text-ink-faint" />
             </button>
 
-            <Link href="/earnings" className="flex items-center justify-between p-3.5 hover:bg-canvas transition">
+            <Link href="/earnings" prefetch={true} className="flex items-center justify-between p-3.5 hover:bg-canvas transition">
               <div className="flex items-center gap-3 font-semibold text-ink">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#169443]">
                   <Wallet className="h-4 w-4" />
@@ -472,7 +423,7 @@ export default function ProfilePage() {
               <ChevronRight className="h-4 w-4 text-ink-faint" />
             </Link>
 
-            <Link href="/reports" className="flex items-center justify-between p-3.5 hover:bg-canvas transition">
+            <Link href="/reports" prefetch={true} className="flex items-center justify-between p-3.5 hover:bg-canvas transition">
               <div className="flex items-center gap-3 font-semibold text-ink">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#169443]">
                   <TrendingUp className="h-4 w-4" />
@@ -482,7 +433,7 @@ export default function ProfilePage() {
               <ChevronRight className="h-4 w-4 text-ink-faint" />
             </Link>
 
-            <Link href="/links" className="flex items-center justify-between p-3.5 hover:bg-canvas transition">
+            <Link href="/links" prefetch={true} className="flex items-center justify-between p-3.5 hover:bg-canvas transition">
               <div className="flex items-center gap-3 font-semibold text-ink">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#169443]">
                   <Link2 className="h-4 w-4" />
@@ -506,6 +457,7 @@ export default function ProfilePage() {
           <div className="p-3.5 space-y-2.5">
             <Link
               href="/telegram-bot"
+              prefetch={true}
               className="flex items-center justify-between rounded-2xl bg-gradient-to-r from-[#134024] to-[#0088cc] p-3.5 text-white shadow-sm hover:opacity-95 transition"
             >
               <div className="flex items-center gap-3">
@@ -526,7 +478,7 @@ export default function ProfilePage() {
             </Link>
 
             <a
-              href="https://t.me/kamaikaro_bot"
+              href="https://t.me/kamaikaro01"
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center justify-between rounded-2xl bg-canvas p-3 text-ink hover:bg-black/5 transition"

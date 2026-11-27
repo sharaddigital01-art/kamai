@@ -58,6 +58,7 @@ model User {
   phone        String?  @unique
   name         String?
   role         Role     @default(USER)
+  isSuspended  Boolean  @default(false)
   /// Public code used in invite links (?ref=CODE)
   referralCode String   @unique
   /// Short opaque prefix placed in every tracking sub-id this user generates
@@ -87,6 +88,7 @@ model PayoutAccount {
   method           PayoutMethod
   upiId            String?
   accountHolder    String?
+  bankName         String?
   /// AES-256-GCM ciphertext (encrypt in app code or via KMS). Never store plaintext.
   accountNumberEnc String?
   accountLast4     String?
@@ -378,5 +380,29 @@ model FeaturedDeal {
 
   @@index([isActive, createdAt(sort: Desc)])
   @@map("featured_deals")
+}
+
+model OtpRecord {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  code      String
+  type      String
+  data      Json?
+  attempts  Int      @default(0)
+  expiresAt BigInt   @map("expires_at")
+  createdAt BigInt   @map("created_at")
+
+  @@index([key])
+  @@index([expiresAt])
+  @@map("otp_records")
+}
+
+model RateLimitRecord {
+  key     String @id
+  count   Int    @default(1)
+  resetAt BigInt @map("reset_at")
+
+  @@index([resetAt])
+  @@map("rate_limit_records")
 }
 

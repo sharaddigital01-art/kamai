@@ -3,9 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { Wallet, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { MIN_WITHDRAWAL_PAISE } from "@/lib/constants";
 import { formatINR } from "@/lib/money";
+import type { PayoutMethodType } from "@/lib/payoutUtils";
 
 const WithdrawModal = dynamic(
   () => import("./WithdrawModal").then((m) => m.WithdrawModal),
@@ -18,16 +19,25 @@ interface WithdrawButtonProps {
   inProgress: boolean;
   userEmail?: string;
   userName?: string;
+  defaultMethod?: PayoutMethodType;
   defaultUpiId?: string;
+  defaultAccountHolder?: string;
+  defaultBankName?: string;
+  defaultAccountLast4?: string;
+  defaultIfsc?: string;
 }
 
 export function WithdrawButton({
   availablePaise,
-  hasPayout,
   inProgress,
   userEmail = "",
   userName,
+  defaultMethod = "UPI",
   defaultUpiId,
+  defaultAccountHolder,
+  defaultBankName,
+  defaultAccountLast4,
+  defaultIfsc,
 }: WithdrawButtonProps) {
   const router = useRouter();
   const [modalOpen, setModalOpen] = useState(false);
@@ -62,7 +72,12 @@ export function WithdrawButton({
         availablePaise={availablePaise}
         userEmail={userEmail}
         userName={userName}
+        defaultMethod={defaultMethod}
         defaultUpiId={defaultUpiId}
+        defaultAccountHolder={defaultAccountHolder}
+        defaultBankName={defaultBankName}
+        defaultAccountLast4={defaultAccountLast4}
+        defaultIfsc={defaultIfsc}
         onSuccess={() => {
           router.refresh();
         }}

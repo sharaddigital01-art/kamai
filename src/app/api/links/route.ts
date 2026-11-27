@@ -6,7 +6,7 @@ import { getApiUser } from "@/lib/auth";
 import { buildAffiliateUrl, makeSubId, parseProductUrlAsync, type LinkErrorCode } from "@/lib/linkConverter";
 import { estimateProfitPaise } from "@/lib/profit";
 import { prisma } from "@/lib/prisma";
-import { rateLimit } from "@/lib/rateLimit";
+import { rateLimitAsync } from "@/lib/rateLimit";
 import { randomCode } from "@/lib/shortcode";
 import { isDatabaseConfigured, MOCK_STORES, MOCK_DEALS, saveMockLink, getMockLinks, type MockLink } from "@/lib/mockData";
 
@@ -19,11 +19,60 @@ const fail = (status: number, code: string, message: string, headers?: Record<st
 
 const STATUS_FOR: Partial<Record<LinkErrorCode, number>> = { STORE_NOT_CONFIGURED: 503 };
 
+export async function GET(req: Request) {
+  const user = await getApiUser().catch(() => null);
+  if (!user) return fail(401, "UNAUTHENTICATED", "Log in to view your generated links.");
+
+  const url = new URL(req.url);
+  const rawLimit = Number(url.searchParams.get("limit") || "5");
+  const limit = Number.isFinite(rawLimit) ? Math.min(20, Math.max(1, Math.floor(rawLimit))) : 5;
+
+  if (isDatabaseConfigured()) {
+    try {
+      const rows = await prisma.generatedLink.findMany({
+        where: { userId: user.id },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        include: { store: { select: { name: true, slug: true } } },
+      });
+
+      return NextResponse.json({
+        success: true,
+        links: rows.map((l) => ({
+          id: l.id,
+          code: l.code,
+          shortUrl: shortUrlFor(l.code),
+          canonicalUrl: l.canonicalUrl,
+          clickCount: l.clickCount,
+          createdAt: l.createdAt.toISOString(),
+          store: l.store ? { name: l.store.name, slug: l.store.slug } : null,
+        })),
+      });
+    } catch (err) {
+      console.warn("Database error fetching user links, falling back:", err);
+    }
+  }
+
+  const mockRows = getMockLinks(user.id).slice(0, limit);
+  return NextResponse.json({
+    success: true,
+    links: mockRows.map((l) => ({
+      id: l.id,
+      code: l.code,
+      shortUrl: shortUrlFor(l.code),
+      canonicalUrl: l.canonicalUrl,
+      clickCount: l.clickCount,
+      createdAt: l.createdAt.toISOString(),
+      store: l.store ? { name: l.store.name, slug: l.store.slug } : null,
+    })),
+  });
+}
+
 export async function POST(req: Request) {
   const user = await getApiUser();
   if (!user) return fail(401, "UNAUTHENTICATED", "Log in to make profit links.");
 
-  const rl = rateLimit(`links:${user.id}`, 30, 60_000);
+  const rl = await rateLimitAsync(`links:${user.id}`, 30, 60_000);
   if (!rl.ok) return fail(429, "RATE_LIMITED", "Too many links. Try again shortly.", { "Retry-After": String(rl.retryAfterSec) });
 
   let body: z.infer<typeof Body>;

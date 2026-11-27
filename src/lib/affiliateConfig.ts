@@ -9,7 +9,29 @@ export function loadAffiliateConfig(env: NodeJS.ProcessEnv = process.env): Affil
   };
 }
 
+export function getAppUrl(): string {
+  const configured =
+    process.env.SHORT_URL_BASE ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.APP_URL;
+
+  const trimmed = configured?.trim().replace(/\/+$/, "");
+  const isLocalhost = Boolean(
+    trimmed && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(trimmed)
+  );
+
+  if (trimmed && !(process.env.NODE_ENV === "production" && isLocalhost)) {
+    return trimmed;
+  }
+
+  if (process.env.NODE_ENV === "development") {
+    return "http://localhost:3000";
+  }
+
+  return "https://www.kamaikaro.in";
+}
+
 export function shortUrlFor(code: string): string {
-  const base = (process.env.SHORT_URL_BASE || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  const base = getAppUrl();
   return `${base}/r/${code}`;
 }

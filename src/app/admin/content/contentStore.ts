@@ -83,7 +83,7 @@ const DEFAULT_DEALS: FeaturedDealItem[] = [
     price: 4490,
     dealPrice: 1299,
     imageUrl: "https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=600&q=80",
-    affiliateUrl: "https://www.flipkart.com/search?q=boat+airdopes+141",
+    affiliateUrl: "https://www.flipkart.com/boat-airdopes-141-bluetooth-headset/p/itm7c7f57851df07",
     store: "flipkart",
     isActive: true,
     createdAt: new Date().toISOString(),

@@ -9,8 +9,8 @@ interface TopSellersGridProps {
 }
 
 export function TopSellersGrid({ deals }: TopSellersGridProps) {
-  // Take first 6 trending deals for Top Sellers
-  const topDeals = deals.slice(0, 6);
+  // Show balanced 4-card grid (2x2 on mobile, full 4-column row on desktop)
+  const topDeals = deals.slice(0, 4);
 
   if (topDeals.length === 0) return null;
 

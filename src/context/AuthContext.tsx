@@ -37,24 +37,10 @@ export interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // Synchronous 0ms initialization from client cache
-  const cached = typeof window !== "undefined" ? getCachedUser() : null;
-
-  const [user, setUser] = useState<AuthUser | null>(() => {
-    return cached?.authenticated && cached.user ? (cached.user as AuthUser) : null;
-  });
-
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return Boolean(cached?.authenticated);
-  });
-
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
-    return Boolean(cached?.isAdmin);
-  });
-
-  const [loading, setLoading] = useState<boolean>(() => {
-    return !cached;
-  });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -77,6 +63,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           };
           const isAdm = Boolean(data.isAdmin || data.user.role === "ADMIN");
 
+          const prevCached = getCachedUser();
+          if (prevCached?.user?.id && prevCached.user.id !== authUser.id) {
+            invalidateClientCache();
+          }
+
           setCachedUser({ authenticated: true, user: authUser, isAdmin: isAdm });
           setUser(authUser);
           setIsAuthenticated(true);
@@ -86,13 +77,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // If /api/auth/me returns unauthenticated
+      // If /api/auth/me returns unauthenticated, clear all cached session/stats data
+      invalidateClientCache();
       setCachedUser({ authenticated: false, user: null, isAdmin: false });
       setUser(null);
       setIsAuthenticated(false);
       setIsAdmin(false);
     } catch {
-      // In offline / network issue, retain current cached state
+      // Fall back to cached user only after mount if network fails
+      const cached = getCachedUser();
+      if (cached?.authenticated && cached.user) {
+        setUser(cached.user as AuthUser);
+        setIsAuthenticated(true);
+        setIsAdmin(Boolean(cached.isAdmin));
+      }
     } finally {
       setLoading(false);
     }

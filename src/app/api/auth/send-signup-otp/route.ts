@@ -14,7 +14,7 @@ const RequestSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(100),
   email: z.string().trim().email("Please enter a valid email address").toLowerCase(),
   phone: z.string().trim().optional(),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+  password: z.string().min(8, "Password must be at least 8 characters"),
   referralCode: z.string().trim().optional(),
 });
 
@@ -91,11 +91,13 @@ export async function POST(req: Request) {
       // outside request scope
     }
 
+    const isVitest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+
     return NextResponse.json({
       success: true,
-      message: `A 6-digit verification code has been sent to ${cleanEmail} via support@kamaikaro.in.`,
+      message: `A 6-digit verification code has been sent to ${cleanEmail}. Please check your inbox.`,
       resendAfterSeconds: otpResult.resendAfterSeconds || 60,
-      demoOtp: process.env.NODE_ENV !== "production" ? otpResult.code : undefined,
+      demoOtp: isVitest ? otpResult.code : undefined,
     });
   } catch (err: any) {
     console.error("send-signup-otp error:", err);

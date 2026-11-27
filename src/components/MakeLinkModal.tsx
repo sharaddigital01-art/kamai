@@ -102,7 +102,7 @@ export function MakeLinkModal() {
             </Dialog.Close>
           </div>
           <Dialog.Description className="mb-4 text-sm text-ink-soft">
-            Paste a Flipkart, Myntra or Ajio product link. Share the short link and earn when someone buys.
+            Paste an Amazon, Flipkart, Myntra, Ajio, or partner product link. Share the short link and earn when someone buys.
           </Dialog.Description>
 
           <label htmlFor="make-link-input" className="sr-only">
@@ -136,7 +136,9 @@ export function MakeLinkModal() {
                 <Check className="h-3.5 w-3.5" aria-hidden /> {detected.name} link detected
               </span>
             ) : looksLikeLink ? (
-              "We support Flipkart, Myntra and Ajio links."
+              <span className="text-red-600 font-medium">
+                Unsupported domain. Paste a link from Amazon, Flipkart, Myntra, Ajio, Nykaa, Croma, or another supported partner.
+              </span>
             ) : null}
           </p>
 

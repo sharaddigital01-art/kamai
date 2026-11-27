@@ -71,14 +71,14 @@ export async function POST(req: Request) {
       // outside request scope
     }
 
-    const isNonProd = process.env.NODE_ENV !== "production";
+    const isVitest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
 
     return NextResponse.json({
       success: true,
-      message: `A 6-digit verification code has been sent to ${rawTarget} via support@kamaikaro.in.`,
+      message: `A 6-digit verification code has been sent to ${rawTarget}. Please check your inbox.`,
       email: rawTarget,
       resendAfterSeconds: otpResult.resendAfterSeconds || 60,
-      demoOtp: isNonProd ? (otpResult.code || "123456") : undefined,
+      demoOtp: isVitest ? (otpResult.code || "123456") : undefined,
     });
   } catch (err: any) {
     console.error("send-otp error:", err);

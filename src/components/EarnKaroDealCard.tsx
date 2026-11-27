@@ -6,6 +6,11 @@ import { formatINR } from "@/lib/money";
 import { useMakeLink } from "@/store/makeLink";
 import type { DealView } from "@/types";
 import { BrandLogo } from "@/components/BrandLogo";
+import { useAuth } from "@/context/AuthContext";
+import {
+  resolveAttributedDealLink,
+  buildCleanDealShareMessage,
+} from "@/lib/dealShare";
 
 interface EarnKaroDealCardProps {
   deal: DealView;
@@ -40,24 +45,77 @@ export function getStoreGradient(slug: string = ""): string {
 
 export function EarnKaroDealCard({ deal }: EarnKaroDealCardProps) {
   const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [attributedUrl, setAttributedUrl] = useState<string | null>(null);
   const openModal = useMakeLink((s) => s.openModal);
+  const { user } = useAuth();
 
   const bannerGradient = getStoreGradient(deal.store.slug);
 
-  function copyDeal(e: React.MouseEvent) {
+  async function ensureAttributedLink(): Promise<string | null> {
+    if (attributedUrl) return attributedUrl;
+    if (!user) {
+      openModal({ input: deal.productUrl, dealId: deal.id, autoConvert: false });
+      return null;
+    }
+    setBusy(true);
+    try {
+      const res = await resolveAttributedDealLink(deal.productUrl);
+      if (res.unauthenticated) {
+        openModal({ input: deal.productUrl, dealId: deal.id, autoConvert: false });
+        return null;
+      }
+      if (res.shortUrl) {
+        setAttributedUrl(res.shortUrl);
+        return res.shortUrl;
+      }
+      openModal({ input: deal.productUrl, dealId: deal.id, autoConvert: true });
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyDeal(e: React.MouseEvent) {
     e.stopPropagation();
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const text = `🔥 ${deal.store.name} Deal: ${deal.title} at ${formatINR(deal.pricePaise)} (MRP ${formatINR(deal.mrpPaise)})! Earn ${deal.estimatedProfitPaise > 0 ? formatINR(deal.estimatedProfitPaise) : "extra"} profit: ${origin}/r/deal-${deal.id.slice(0, 8)}`;
-    navigator.clipboard?.writeText(text);
+    if (busy) return;
+    const shareUrl = await ensureAttributedLink();
+    if (!shareUrl) return;
+    await navigator.clipboard?.writeText(shareUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
 
-  function shareWhatsApp(e: React.MouseEvent) {
+  async function shareWhatsApp(e: React.MouseEvent) {
     e.stopPropagation();
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const text = `🔥 *${deal.store.name} Deal* 🔥\n*${deal.title}*\n\n💰 *Offer Price:* ${formatINR(deal.pricePaise)} (MRP ~${formatINR(deal.mrpPaise)}~)\n🤑 *You Also Earn:* ${deal.estimatedProfitPaise > 0 ? formatINR(deal.estimatedProfitPaise) : "High"} Profit\n\n👉 *Buy via Profit Link:* ${origin}/r/deal-${deal.id.slice(0, 8)}`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+    if (busy) return;
+    if (!user) {
+      openModal({ input: deal.productUrl, dealId: deal.id, autoConvert: false });
+      return;
+    }
+
+    // Open blank tab synchronously before async conversion to prevent popup blocker
+    const popup = typeof window !== "undefined" ? window.open("", "_blank") : null;
+    const shareUrl = await ensureAttributedLink();
+    if (!shareUrl) {
+      popup?.close();
+      return;
+    }
+
+    const text = buildCleanDealShareMessage({
+      storeName: deal.store.name,
+      title: deal.title,
+      pricePaise: deal.pricePaise,
+      mrpPaise: deal.mrpPaise,
+      discountPct: deal.discountPct,
+      shareUrl,
+    });
+    const waHref = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    if (popup) {
+      popup.location.href = waHref;
+    } else {
+      window.open(waHref, "_blank", "noopener,noreferrer");
+    }
   }
 
   const profitDisplay =
@@ -148,11 +206,11 @@ export function EarnKaroDealCard({ deal }: EarnKaroDealCardProps) {
         </div>
 
         {/* Right: YOU ALSO EARN / PROFIT */}
-        <div className="flex flex-col items-end text-right">
+        <div className="flex flex-col items-end text-right shrink-0">
           <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-gray-500">
             YOU ALSO EARN
           </span>
-          <span className="num font-display text-xs sm:text-sm font-black text-[#169443]">
+          <span className="num whitespace-nowrap font-display text-xs sm:text-sm font-black text-[#169443]">
             {profitDisplay}
           </span>
         </div>

@@ -37,6 +37,22 @@ export async function GET() {
 
   if (isDatabaseConfigured()) {
     try {
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isSuspended" BOOLEAN DEFAULT false;
+      `).catch(() => null);
+
+      const suspendedRows = await prisma.$queryRawUnsafe<any[]>(`
+        SELECT "id" FROM "User" WHERE "isSuspended" = true;
+      `).catch(() => []);
+
+      for (const r of suspendedRows) {
+        if (r?.id) suspendedSet.add(r.id);
+      }
+    } catch {}
+  }
+
+  if (isDatabaseConfigured()) {
+    try {
       // 1. Fetch users and aggregate earnings concurrently
       const [dbUsers, earningsAgg] = await Promise.all([
         prisma.user.findMany({
@@ -225,6 +241,21 @@ export async function POST(req: Request) {
     g.__suspendedUserIds.add(userId);
   } else if (action === "activate") {
     g.__suspendedUserIds.delete(userId);
+  }
+
+  // Persist suspension state to PostgreSQL
+  if (isDatabaseConfigured()) {
+    try {
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isSuspended" BOOLEAN DEFAULT false;
+      `).catch(() => null);
+
+      await prisma.$executeRawUnsafe(`
+        UPDATE "User" SET "isSuspended" = $1, "updatedAt" = now() WHERE "id" = $2::uuid;
+      `, action === "suspend", userId);
+    } catch (dbErr: any) {
+      console.warn("Could not persist isSuspended in DB:", dbErr?.message || dbErr);
+    }
   }
 
   return NextResponse.json({

@@ -128,11 +128,18 @@ export async function POST(req: Request) {
             });
           }
         } else {
+          const syncedTargetChannels = cleanTargetChannelId
+            ? [{ id: cleanTargetChannelId, title: targetChannelName?.trim() || cleanTargetChannelId }]
+            : clearTargetChannel
+            ? []
+            : existing?.targetChannels ?? [];
+
           updatedConfig = await prisma.telegramChannelConfig.upsert({
             where: { userId: targetUserId },
             update: {
               targetChannelId: cleanTargetChannelId !== undefined ? cleanTargetChannelId : existing?.targetChannelId,
               targetChannelName: targetChannelName !== undefined ? targetChannelName : existing?.targetChannelName,
+              ...(cleanTargetChannelId ? { targetChannels: syncedTargetChannels } : {}),
               sourceChannels: cleanSourceChannels,
               ...(amazonTag !== undefined ? { amazonTag: amazonTag?.trim() || null } : {}),
               isActive: isActive !== undefined ? isActive : existing?.isActive ?? true,
@@ -142,6 +149,7 @@ export async function POST(req: Request) {
               userId: targetUserId,
               targetChannelId: cleanTargetChannelId,
               targetChannelName: targetChannelName || null,
+              targetChannels: syncedTargetChannels,
               sourceChannels: cleanSourceChannels,
               amazonTag: amazonTag?.trim() || null,
               isActive: isActive !== undefined ? isActive : true,
