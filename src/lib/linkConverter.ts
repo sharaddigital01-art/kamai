@@ -152,8 +152,78 @@ const GLOBAL_STRIP: readonly RegExp[] = [
   /^utm_/i,
   /^(fbclid|gclid|msclkid|dclid|igshid|yclid|mc_cid|mc_eid)$/i,
   /^aff/i, // affid, affExtParam1, affiliate_id, aff_sub ...
-  /^(irclickid|ranmid|raneaid|ransiteid|clickid|click_id|subid|sub_id|pub_id|publisher_id|cmpid)$/i,
+  /^(irclickid|ranmid|raneaid|ransiteid|clickid|click_id|subid\d*|sub_id\d*|pub_id|publisher_id|cmpid|chnl_id|tag|tag_id|share_tag|ascsubtag)$/i,
 ];
+
+const NESTED_TRACKING_PARAM_NAMES = new Set([
+  "url",
+  "u",
+  "dest",
+  "destination",
+  "target",
+  "redirect",
+  "redirect_url",
+  "link",
+]);
+
+const CUELINKS_EXTRA_STRIP_RE =
+  /^(?:utm_.*|aff.*|fbclid|gclid|msclkid|dclid|igshid|yclid|mc_cid|mc_eid|irclickid|ranmid|raneaid|ransiteid|clickid|click_id|subid\d*|sub_id\d*|pub_id|publisher_id|cmpid|cid|chnl_id|tag|tag_id|share_tag|ascsubtag|linkcode|linkid|ref|ref_|creative|camp|creativeasin|source|referer|rf|otracker.*|iid|ssid|srno|fm|ppt|ppn|pf_rd_.*)$/i;
+
+/**
+ * Unwrap nested affiliate redirectors (e.g. linksredirect.com/?url=..., kamaikaro.in/api/r?url=...)
+ * and strip third-party affiliate/tracking parameters before wrapping a merchant URL in Cuelinks.
+ */
+export function cleanMerchantUrlForCuelinks(rawUrl: string, maxDepth: number = 5): string {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  let cur = rawUrl.trim();
+  if (!cur) return "";
+  if (!/^https?:\/\//i.test(cur)) {
+    cur = `https://${cur}`;
+  }
+
+  for (let depth = 0; depth < maxDepth; depth++) {
+    try {
+      const parsed = new URL(cur);
+      let unwrapped: string | null = null;
+      for (const [k, v] of parsed.searchParams.entries()) {
+        if (!NESTED_TRACKING_PARAM_NAMES.has(k.toLowerCase())) continue;
+        let candidate = v.trim();
+        try {
+          if (candidate.includes("%3A") || candidate.includes("%2F") || candidate.includes("%25")) {
+            candidate = decodeURIComponent(candidate).trim();
+          }
+        } catch {
+          // keep raw candidate
+        }
+        if (/^https?:\/\//i.test(candidate)) {
+          unwrapped = candidate;
+          break;
+        }
+      }
+      if (unwrapped && unwrapped !== cur) {
+        cur = unwrapped;
+      } else {
+        break;
+      }
+    } catch {
+      break;
+    }
+  }
+
+  try {
+    const parsed = new URL(cur);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return cur;
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (CUELINKS_EXTRA_STRIP_RE.test(key)) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    parsed.pathname = parsed.pathname.replace(/\/ref=[^/?#]+/gi, "");
+    return parsed.toString();
+  } catch {
+    return cur;
+  }
+}
 
 export function shouldStripParam(name: string, rule: StoreRule): boolean {
   if (GLOBAL_STRIP.some((re) => re.test(name))) return true;
@@ -412,7 +482,9 @@ export interface AffiliateLink {
 }
 
 export function sanitizeSubId(raw: string): string {
-  return raw.replace(/[^A-Za-z0-9]/g, "").slice(0, MAX_SUBID_LENGTH);
+  // Preserve underscores so worker-style subids (e.g. "dgu4Ci_tg") survive intact.
+  // Hyphens and other non-word chars are stripped so only [A-Za-z0-9_] remain.
+  return raw.replace(/[^A-Za-z0-9_]/g, "").slice(0, MAX_SUBID_LENGTH);
 }
 
 /** sub-id = user's opaque prefix + link code → resolves to exactly one GeneratedLink (and so one user). */
@@ -451,13 +523,23 @@ export function buildAffiliateUrl(parsed: ParsedProductUrl, subId: string, confi
   }
 
   const tpl = creds?.deeplinkTemplate;
-  if (!tpl || !/^https:\/\//i.test(tpl) || !tpl.includes("{url}")) {
-    const channelId = typeof process !== "undefined" ? process.env?.CUELINKS_CHANNEL_ID : undefined;
-    if (channelId) {
-      const destinationUrl = `https://linksredirect.com/?cid=${channelId}&subid=${encodeURIComponent(cleanSub)}&source=api&url=${encodeURIComponent(parsed.canonicalUrl)}`;
+  // If NO template is configured at all, fall back to env-var Cuelinks publisher ID/channel (Finding 3 fix).
+  // If a template IS provided but invalid, fail closed — that's misconfiguration, not "unconfigured".
+  if (!tpl) {
+    const pubId = (typeof process !== "undefined" && (process.env?.CUELINKS_PUB_ID || process.env?.CUELINKS_CID)) || "282274";
+    const channelId = (typeof process !== "undefined" && (process.env?.CUELINKS_CHANNEL_ID || process.env?.CUELINKS_CHNL_ID)) || "333519";
+    if (pubId && channelId) {
+      const destinationUrl =
+        `https://linksredirect.com/?cid=${encodeURIComponent(pubId)}` +
+        `&chnl_id=${encodeURIComponent(channelId)}` +
+        `&subid=${encodeURIComponent(cleanSub)}` +
+        `&url=${encodeURIComponent(parsed.canonicalUrl)}`;
       return { ok: true, store: parsed.store, canonicalUrl: parsed.canonicalUrl, destinationUrl, subId: cleanSub };
     }
     return err("STORE_NOT_CONFIGURED", `${rule.name} isn't configured yet.`);
+  }
+  if (!/^https:\/\//i.test(tpl) || !tpl.includes("{url}")) {
+    return err("STORE_NOT_CONFIGURED", `${rule.name}'s link template is invalid.`);
   }
   const destinationUrl = tpl
     .replaceAll("{url}", encodeURIComponent(parsed.canonicalUrl))

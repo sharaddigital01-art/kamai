@@ -297,7 +297,8 @@ export async function fetchCuelinksTransactions(options: {
   const channelId =
     options.channelId ||
     process.env.CUELINKS_CHANNEL_ID ||
-    "332862";
+    process.env.CUELINKS_CHNL_ID ||
+    "333519";
 
   if (!apiKey) {
     console.warn("No CUELINKS_API_KEY configured for sync-conversions");
@@ -380,7 +381,8 @@ export async function fetchCuelinksClicks(options: {
   const channelId =
     options.channelId ||
     process.env.CUELINKS_CHANNEL_ID ||
-    "332862";
+    process.env.CUELINKS_CHNL_ID ||
+    "333519";
 
   if (!apiKey) return [];
 

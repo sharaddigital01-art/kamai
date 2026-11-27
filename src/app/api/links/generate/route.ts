@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getApiUser } from "@/lib/auth";
 import { isAmazonUrl, createAmazonAffiliateLink } from "@/lib/affiliate/amazon";
 import { convertWithCuelinks } from "@/lib/cuelinks";
-import { extractUrl, detectStore } from "@/lib/linkConverter";
+import { extractUrl, detectStore, cleanMerchantUrlForCuelinks } from "@/lib/linkConverter";
 import { randomCode } from "@/lib/shortcode";
 import { shortUrlFor } from "@/lib/affiliateConfig";
 import { prisma } from "@/lib/prisma";
@@ -33,9 +33,15 @@ export async function POST(req: Request) {
     const { url: rawUrl, dealId, subId } = parseResult.data;
     const extracted = extractUrl(rawUrl) || rawUrl.trim();
 
-    // Authenticated user or fallback
+    // Authenticated user required — anonymous calls must not bleed into admin placeholder subid.
     const user = await getApiUser().catch(() => null);
-    const userId = user?.id || "00000000-0000-0000-0000-000000000001";
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required. Please log in to generate affiliate links." },
+        { status: 401 }
+      );
+    }
+    const userId = user.id;
 
     // 1. Native Amazon Associates Engine
     if (isAmazonUrl(extracted)) {
@@ -67,14 +73,25 @@ export async function POST(req: Request) {
 
     // 2. Other stores via standard Cuelinks engine
     const detected = detectStore(extracted);
+    const cleanedMerchantUrl = cleanMerchantUrlForCuelinks(extracted) || extracted;
     const code = randomCode(8);
-    const trackingSubId = subId || `${userId}_${code}`;
-    const cuelinksResult = await convertWithCuelinks(extracted, { subId: trackingSubId });
+    // Strictly bind subid to the authenticated user (only ADMIN may pass an explicit override)
+    const requestedSubId = user.role === "ADMIN" ? subId?.trim() : undefined;
+    const trackingSubId = (requestedSubId || `${userId}_${code}`)
+      .replace(/[^A-Za-z0-9_-]/g, "")
+      .slice(0, 50);
+    const cuelinksResult = await convertWithCuelinks(cleanedMerchantUrl, { subId: trackingSubId });
     const appShortUrl = shortUrlFor(code);
-    const finalShortUrl = cuelinksResult.shortUrl || appShortUrl;
-    const campaignName = cuelinksResult.campaignName || detected?.name || "Partner Store";
-    const storeSlug = detected?.slug || "general";
-    const urlHash = createHash("sha256").update(extracted).digest("hex");
+    const finalShortUrl = appShortUrl;
+    let hostSlug = "general";
+    try {
+      const host = new URL(cleanedMerchantUrl).hostname.toLowerCase().replace(/^www\./, "");
+      if (host.includes("meesho")) hostSlug = "meesho";
+      else hostSlug = host.split(".")[0] || "general";
+    } catch {}
+    const campaignName = cuelinksResult.campaignName || detected?.name || (hostSlug === "meesho" ? "Meesho" : "Partner Store");
+    const storeSlug = detected?.slug || hostSlug;
+    const urlHash = createHash("sha256").update(cleanedMerchantUrl).digest("hex");
 
     if (isDatabaseConfigured()) {
       try {
@@ -98,7 +115,7 @@ export async function POST(req: Request) {
             code,
             subId: trackingSubId,
             originalUrl: extracted,
-            canonicalUrl: extracted,
+            canonicalUrl: cleanedMerchantUrl,
             urlHash: `${urlHash}-${Date.now()}`,
             destinationUrl: cuelinksResult.trackingUrl,
           },
@@ -109,14 +126,18 @@ export async function POST(req: Request) {
           provider: "cuelinks",
           shortUrl: finalShortUrl,
           appShortUrl,
+          cuelinksShortUrl: cuelinksResult.shortUrl,
           destinationUrl: cuelinksResult.trackingUrl,
           code: link.code,
+          subId: trackingSubId,
           store: { name: storeRecord.name, slug: storeRecord.slug },
           link: {
             code: link.code,
             shortUrl: finalShortUrl,
+            appShortUrl,
             destinationUrl: cuelinksResult.trackingUrl,
-            canonicalUrl: extracted,
+            canonicalUrl: cleanedMerchantUrl,
+            subId: trackingSubId,
             provider: "cuelinks",
             store: { name: storeRecord.name, slug: storeRecord.slug },
           },
@@ -126,15 +147,19 @@ export async function POST(req: Request) {
       }
     }
 
+    const mockLinkId = typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : "mock-" + Date.now() + "-" + code;
+
     const mockLink: MockLink = {
-      id: "mock-" + Date.now(),
+      id: mockLinkId,
       userId,
       storeId: "store-gen",
       dealId: dealId || null,
       code,
       subId: trackingSubId,
       originalUrl: extracted,
-      canonicalUrl: extracted,
+      canonicalUrl: cleanedMerchantUrl,
       urlHash,
       destinationUrl: cuelinksResult.trackingUrl,
       clickCount: 0,
@@ -150,14 +175,18 @@ export async function POST(req: Request) {
       provider: "cuelinks",
       shortUrl: finalShortUrl,
       appShortUrl,
+      cuelinksShortUrl: cuelinksResult.shortUrl,
       destinationUrl: cuelinksResult.trackingUrl,
       code,
+      subId: trackingSubId,
       store: { name: campaignName, slug: storeSlug },
       link: {
         code,
         shortUrl: finalShortUrl,
+        appShortUrl,
         destinationUrl: cuelinksResult.trackingUrl,
-        canonicalUrl: extracted,
+        canonicalUrl: cleanedMerchantUrl,
+        subId: trackingSubId,
         provider: "cuelinks",
         store: { name: campaignName, slug: storeSlug },
       },

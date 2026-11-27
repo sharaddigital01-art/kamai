@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getApiUser } from "@/lib/auth";
 import { shortUrlFor } from "@/lib/affiliateConfig";
 import { convertWithCuelinks } from "@/lib/cuelinks";
-import { extractUrl, detectStore } from "@/lib/linkConverter";
+import { extractUrl, detectStore, cleanMerchantUrlForCuelinks } from "@/lib/linkConverter";
 import { isAmazonUrl, createAmazonAffiliateLink } from "@/lib/affiliate/amazon";
 import { prisma } from "@/lib/prisma";
 import { randomCode } from "@/lib/shortcode";
@@ -33,6 +33,7 @@ function slugifyStore(name: string): string {
   if (lower.includes("myntra")) return "myntra";
   if (lower.includes("ajio")) return "ajio";
   if (lower.includes("shopsy")) return "shopsy";
+  if (lower.includes("meesho")) return "meesho";
   if (lower.includes("nykaa")) return "nykaa";
   if (lower.includes("tatacliq")) return "tatacliq";
   if (lower.includes("croma")) return "croma";
@@ -69,10 +70,16 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid URL format." }, { status: 422 });
   }
 
-  // Get user context or fallback to demo affiliate user
+  // Get user context — authentication required; anonymous callers must not bleed into admin subid.
   const user = await getApiUser().catch(() => null);
-  const userId = user?.id || "00000000-0000-0000-0000-000000000001";
-  const userPrefix = user?.subIdPrefix || "ek";
+  if (!user) {
+    return NextResponse.json(
+      { error: { code: "UNAUTHENTICATED", message: "Authentication required. Please log in to convert links." } },
+      { status: 401 }
+    );
+  }
+  const userId = user.id;
+  const userPrefix = user.subIdPrefix || "ek";
 
   // Check if link is Amazon -> use Native Amazon Associates Engine
   if (isAmazonUrl(extracted)) {
@@ -110,11 +117,16 @@ export async function POST(req: Request) {
   }
 
   const code = randomCode(8);
-  // Requirement: Attach logged-in user's unique ID to the Cuelinks subid parameter
-  const trackingSubId = body.subId || `${userId}_${code}`;
+  // Strip any existing third-party affiliate/tracking parameters before Cuelinks conversion
+  const cleanedMerchantUrl = cleanMerchantUrlForCuelinks(extracted) || extracted;
+  // Strictly bind subid to the authenticated user (only ADMIN may pass an explicit override)
+  const requestedSubId = user.role === "ADMIN" ? body.subId?.trim() : undefined;
+  const trackingSubId = (requestedSubId || `${userId}_${code}`)
+    .replace(/[^A-Za-z0-9_-]/g, "")
+    .slice(0, 50);
 
-  // Call Cuelinks API to convert link
-  const cuelinksResult = await convertWithCuelinks(extracted, {
+  // Call Cuelinks API / redirect builder with stripped merchant URL and strict per-user subid
+  const cuelinksResult = await convertWithCuelinks(cleanedMerchantUrl, {
     subId: trackingSubId,
   });
 
@@ -131,9 +143,10 @@ export async function POST(req: Request) {
     }
   }
 
-  const urlHash = createHash("sha256").update(extracted).digest("hex");
+  const urlHash = createHash("sha256").update(cleanedMerchantUrl).digest("hex");
   const appShortUrl = shortUrlFor(code);
-  const finalShortUrl = cuelinksResult.shortUrl || appShortUrl;
+  // Always issue Kamai's trackable short link (/r/<code> -> Cuelinks trackingUrl), never a raw linksredirect URL
+  const finalShortUrl = appShortUrl;
 
   // Persist link in database if configured
   if (isDatabaseConfigured()) {
@@ -171,7 +184,7 @@ export async function POST(req: Request) {
           code,
           subId: trackingSubId,
           originalUrl: extracted,
-          canonicalUrl: extracted,
+          canonicalUrl: cleanedMerchantUrl,
           urlHash: `${urlHash}-${Date.now()}`,
           destinationUrl: cuelinksResult.trackingUrl,
         },
@@ -180,9 +193,11 @@ export async function POST(req: Request) {
       return NextResponse.json({
         success: true,
         cuelinksUrl: cuelinksResult.trackingUrl,
+        cuelinksShortUrl: cuelinksResult.shortUrl,
         shortUrl: finalShortUrl,
         appShortUrl,
         code: link.code,
+        subId: trackingSubId,
         campaign: campaignName,
         store: { name: storeRecord.name, slug: storeRecord.slug },
         source: cuelinksResult.source,
@@ -192,7 +207,8 @@ export async function POST(req: Request) {
           appShortUrl,
           cuelinksUrl: cuelinksResult.trackingUrl,
           destinationUrl: cuelinksResult.trackingUrl,
-          canonicalUrl: extracted,
+          canonicalUrl: cleanedMerchantUrl,
+          subId: trackingSubId,
           createdAt: link.createdAt.toISOString(),
           clickCount: 0,
           store: { name: storeRecord.name, slug: storeRecord.slug },
@@ -217,7 +233,7 @@ export async function POST(req: Request) {
     code,
     subId: trackingSubId,
     originalUrl: extracted,
-    canonicalUrl: extracted,
+    canonicalUrl: cleanedMerchantUrl,
     urlHash,
     destinationUrl: cuelinksResult.trackingUrl,
     clickCount: 0,
@@ -231,9 +247,11 @@ export async function POST(req: Request) {
   return NextResponse.json({
     success: true,
     cuelinksUrl: cuelinksResult.trackingUrl,
+    cuelinksShortUrl: cuelinksResult.shortUrl,
     shortUrl: finalShortUrl,
     appShortUrl,
     code,
+    subId: trackingSubId,
     campaign: campaignName,
     store: { name: campaignName, slug: storeSlug },
     source: cuelinksResult.source,
@@ -243,7 +261,8 @@ export async function POST(req: Request) {
       appShortUrl,
       cuelinksUrl: cuelinksResult.trackingUrl,
       destinationUrl: cuelinksResult.trackingUrl,
-      canonicalUrl: extracted,
+      canonicalUrl: cleanedMerchantUrl,
+      subId: trackingSubId,
       createdAt: mockLink.createdAt.toISOString(),
       clickCount: 0,
       store: { name: campaignName, slug: storeSlug },
@@ -263,8 +282,31 @@ export async function GET(req: Request) {
     });
   }
 
-  const result = await convertWithCuelinks(url, {
-    subId: searchParams.get("subid") || "demo",
+  const user = await getApiUser().catch(() => null);
+  if (!user) {
+    return NextResponse.json(
+      { error: { code: "UNAUTHENTICATED", message: "Authentication required. Please log in to convert links." } },
+      { status: 401 }
+    );
+  }
+
+  const extracted = extractUrl(url);
+  if (!extracted) {
+    return NextResponse.json(
+      { error: { code: "INVALID_URL", message: "No valid product link detected." } },
+      { status: 422 }
+    );
+  }
+
+  const code = randomCode(8);
+  const requestedSubId = user.role === "ADMIN" ? searchParams.get("subid")?.trim() : undefined;
+  const trackingSubId = (requestedSubId || `${user.id}_${code}`)
+    .replace(/[^A-Za-z0-9_-]/g, "")
+    .slice(0, 50);
+  const cleanedUrl = cleanMerchantUrlForCuelinks(extracted) || extracted;
+
+  const result = await convertWithCuelinks(cleanedUrl, {
+    subId: trackingSubId,
   });
-  return NextResponse.json(result);
+  return NextResponse.json({ ...result, subId: trackingSubId });
 }

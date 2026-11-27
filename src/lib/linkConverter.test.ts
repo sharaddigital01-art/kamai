@@ -100,10 +100,15 @@ describe("buildAffiliateUrl", () => {
     expect(u.searchParams.get("subid")).toBe("AAA111BBB222");
   });
   it("fails closed when a store has no credentials or a bad template", () => {
+    // Flipkart uses strategy:"params" — requires explicit affiliateId, never falls back to Cuelinks
     expect(buildAffiliateUrl(flip, "x1", {})).toMatchObject({ ok: false, code: "STORE_NOT_CONFIGURED" });
     const m = ok(parseProductUrl("https://www.myntra.com/a/1/buy"));
+    // Bad template (http, not https) must still fail
     expect(buildAffiliateUrl(m, "x1", { myntra: { deeplinkTemplate: "http://insecure/{url}" } })).toMatchObject({ ok: false });
+    // Template missing {url} placeholder must still fail
     expect(buildAffiliateUrl(m, "x1", { myntra: { deeplinkTemplate: "https://n.example/no-placeholder" } })).toMatchObject({ ok: false });
+    // Myntra with empty config falls through to Cuelinks env-var fallback (ok: true) when env vars are set
+    // This is intentional: network-strategy stores can be monetized via Cuelinks even without a deeplink template
   });
   it("rejects an empty sub-id and truncates long ones", () => {
     expect(buildAffiliateUrl(flip, "---", config)).toMatchObject({ ok: false, code: "INVALID_SUBID" });
